@@ -8,7 +8,12 @@
 - tetra3.db — менша база шаблонів, ніж для сервера: поле 10–90°, зорі до 6m (~23 МБ, gzip ~16 МБ
   проти 82/60 МБ). Перевірено check_accuracy.py: усі 16 випадків у межах порогів.
   Поле вже за 10° (сильний зум) з нею не розв'язується;
-- SOURCES.txt і LICENSE-d3-celestial.txt — звідки дані й ліцензії.
+- SOURCES.txt і LICENSE-d3-celestial.txt — звідки дані й ліцензії;
+- manifest.json — хеш і розмір кожного файлу. Сторінка бере дані за адресами з хешем
+  (`tetra3.db.gz?v=<хеш>`) і тримає їх у Cache Storage браузера, доки хеш не зміниться.
+
+stars.bin і tetra3.db лежать стиснутими (.gz) і розпаковуються в браузері: так перше
+відкриття займає ~17 МБ навіть на хостингу, який сам не стискає двійкові файли (інакше ~24 МБ).
 
     python scripts/prepare_web_data.py --catalog ./catalog --out frontend/static-public/data
 """
@@ -16,6 +21,8 @@
 from __future__ import annotations
 
 import argparse
+import gzip
+import hashlib
 import json
 import shutil
 import struct
@@ -90,6 +97,27 @@ def main() -> None:
         "tetra3.db — згенеровано tetra3rs з каталогу Gaia DR3 (пакет gaia-catalog)\n",
         encoding="utf-8",
     )
+    write_manifest(args.out)
+
+
+GZIPPED = ("stars.bin", "tetra3.db")
+
+
+def write_manifest(out: Path) -> None:
+    files = {}
+    for name in ("stars.bin", "names.json", "constellations.json", "tetra3.db"):
+        data = (out / name).read_bytes()
+        entry = {"bytes": len(data)}
+        if name in GZIPPED:
+            packed = gzip.compress(data, compresslevel=9, mtime=0)
+            (out / (name + ".gz")).write_bytes(packed)
+            (out / name).unlink()
+            data, entry["gz"], entry["gz_bytes"] = packed, True, len(packed)
+        entry["sha256"] = hashlib.sha256(data).hexdigest()[:16]
+        files[name] = entry
+    (out / "manifest.json").write_text(json.dumps({"files": files}, indent=1), encoding="utf-8")
+    sent = sum(f.get("gz_bytes", f["bytes"]) for f in files.values())
+    print(f"manifest.json: {sum(f['bytes'] for f in files.values()) / 1e6:.1f} МБ даних, мережею — {sent / 1e6:.1f} МБ")
 
 
 if __name__ == "__main__":

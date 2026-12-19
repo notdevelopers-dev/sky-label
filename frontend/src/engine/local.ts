@@ -3,7 +3,8 @@
 
 import type { Health, Job, ObservationUpdate, Result } from "../api";
 import { ApiError } from "../errors";
-import { DEFAULT_LOCATION, isoUtc, type Params } from "./pipeline";
+import { IDLE_RELEASE_MS, JOB_TIMEOUT_S, MAX_FILE_MB } from "./limits";
+import { DEFAULT_LOCATION, isoUtc, type Params } from "./common";
 import type { Reply, Request } from "./worker";
 
 const VERSION = "static";
@@ -45,29 +46,50 @@ const getFile = (id: string) => tx<Blob | undefined>("files", "readonly", (s) =>
 let worker: Worker | null = null;
 let seq = 0;
 const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+let idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-function call<T>(msg: Omit<Request, "seq">, transfer: Transferable[] = []): Promise<T> {
+/** Закрити обробник: уся його пам'ять (база tetra3, каталог, буфери кадру) повертається системі. */
+function stopWorker(reason: string) {
+  clearTimeout(idleTimer);
+  for (const p of pending.values()) p.reject(new ApiError(reason));
+  pending.clear();
+  worker?.terminate();
+  worker = null;
+  ready = null;
+}
+
+/** Після IDLE_RELEASE_MS без роботи обробник закривається; наступний кадр підніме його знову (дані — з кешу). */
+function armIdle() {
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => {
+    if (!pending.size && !running) stopWorker("Обробник закрито");
+  }, IDLE_RELEASE_MS);
+}
+
+function call<T>(msg: Omit<Request, "seq">, transfer: Transferable[] = [], timeoutS = 0): Promise<T> {
+  clearTimeout(idleTimer);
   if (!worker) {
     worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
     worker.onmessage = (ev: MessageEvent<Reply>) => {
       const p = pending.get(ev.data.seq);
       pending.delete(ev.data.seq);
+      if (!pending.size) armIdle();
       if (!p) return;
       if (ev.data.ok) p.resolve(ev.data.value);
       else p.reject(new ApiError(ev.data.error));
     };
-    worker.onerror = (ev) => {
-      // Збій самого Worker (напр. забракло пам'яті): відхилити все, що чекає, і почати з нуля
-      for (const p of pending.values()) p.reject(new ApiError(ev.message || "Обробник кадрів аварійно завершився"));
-      pending.clear();
-      worker?.terminate();
-      worker = null;
-      ready = null;
-    };
+    // Збій самого Worker (напр. забракло пам'яті): відхилити все, що чекає, і почати з нуля
+    worker.onerror = (ev) => stopWorker(ev.message || "Обробник кадрів аварійно завершився (можливо, забракло пам'яті)");
   }
   const s = ++seq;
   return new Promise<T>((resolve, reject) => {
-    pending.set(s, { resolve: resolve as (v: unknown) => void, reject });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (timeoutS)
+      timer = setTimeout(() => stopWorker(`Обробка тривала довше ${timeoutS} с і була зупинена`), timeoutS * 1000);
+    pending.set(s, {
+      resolve: (v) => (clearTimeout(timer), resolve(v as T)),
+      reject: (e) => (clearTimeout(timer), reject(e)),
+    });
     worker!.postMessage({ ...msg, seq: s }, transfer);
   });
 }
@@ -75,9 +97,12 @@ function call<T>(msg: Omit<Request, "seq">, transfer: Transferable[] = []): Prom
 /** Корінь сайту: дані й WASM лежать поруч із index.html. */
 const base = () => new URL(import.meta.env.BASE_URL, location.href).href;
 
-let ready: Promise<{ catalog_stars: number; tetra3_stars: number }> | null = null;
+type Info = { catalog_stars: number; tetra3_stars: number };
+let ready: Promise<Info> | null = null;
+/** Що повідомив обробник під час останнього запуску: health не будить закритий через бездіяльність обробник. */
+let lastInfo: Info | null = null;
 function init() {
-  ready ??= call<{ catalog_stars: number; tetra3_stars: number }>({ type: "init", base: base() } as Omit<Request, "seq">);
+  ready ??= call<Info>({ type: "init", base: base() } as Omit<Request, "seq">).then((i) => (lastInfo = i));
   ready.catch(() => (ready = null));
   return ready;
 }
@@ -108,7 +133,7 @@ async function run(job: StoredJob) {
     if (!file) throw new Error("Файл кадру зник зі сховища браузера");
     await init();
     const buf = await file.arrayBuffer();
-    job.result = await call<Result>({ type: "process", buf, name: job.filename, mime: job.mime, params: job.params as Params } as Omit<Request, "seq">, [buf]);
+    job.result = await call<Result>({ type: "process", buf, name: job.filename, mime: job.mime, params: job.params as Params } as Omit<Request, "seq">, [buf], JOB_TIMEOUT_S);
     job.status = "done";
   } catch (e) {
     job.status = "failed";
@@ -192,7 +217,7 @@ export const localApi = {
     await resume();
     const queue = (await allJobs()).filter((j) => j.status === "queued" || j.status === "running").length;
     try {
-      const info = await init();
+      const info = lastInfo ?? (await init());
       return {
         status: "ok", version: VERSION, solvers: { "tetra3 (WASM)": info.tetra3_stars > 0 },
         catalog_stars: info.catalog_stars, ephemeris: "astronomy-engine", default_location: DEFAULT_LOCATION,
@@ -249,6 +274,8 @@ export const localApi = {
   async upload(form: FormData, onProgress: (fraction: number) => void): Promise<Job> {
     const file = form.get("file");
     if (!(file instanceof File) || !file.size) throw new ApiError("Виберіть файл");
+    if (file.size > MAX_FILE_MB * 1024 * 1024)
+      throw new ApiError(`Файл ${(file.size / 1024 / 1024).toFixed(0)} МБ завеликий: у браузері обробляються файли до ${MAX_FILE_MB} МБ`);
     const fields: Record<string, string> = {};
     form.forEach((v, k) => {
       if (typeof v === "string") fields[k] = v;
@@ -259,8 +286,15 @@ export const localApi = {
       id, filename: file.name, original: file.name, mime: file.type, status: "queued", created: now(),
       started: null, finished: null, error: null, params: params as Record<string, number | string>,
     };
-    await tx("files", "readwrite", (s) => s.put(file, id));
-    await putJob(job);
+    try {
+      await tx("files", "readwrite", (s) => s.put(file, id));
+      await putJob(job);
+    } catch (e) {
+      await tx("files", "readwrite", (s) => s.delete(id)).catch(() => {});
+      if ((e as DOMException)?.name === "QuotaExceededError")
+        throw new ApiError("У сховищі браузера забракло місця: видаліть старі кадри зі списку й спробуйте ще раз");
+      throw new ApiError(`Не вдалося зберегти кадр у сховищі браузера: ${(e as Error).message}`);
+    }
     onProgress(1);
     void pump();
     return withLinks(job, false);

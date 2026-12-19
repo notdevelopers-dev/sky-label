@@ -9,7 +9,7 @@ import "./styles/panel.css";
 import "./styles/overlays.css";
 import "./styles/responsive.css";
 
-import { api, type Health, type Job } from "./api";
+import { api, STATIC, type Health, type Job } from "./api";
 import { renderJobList } from "./jobList";
 import { help, initLayout, narrow, setPanel, setSide, toggleFullscreen, toggleNight, ui, viewerButtons } from "./layout";
 import { ResultPanel } from "./panels";
@@ -53,6 +53,7 @@ async function loadHealth() {
     ...Object.entries(health.solvers).map(([name, ok]) =>
       h(`span.pill.${ok ? "good" : "off"}`, { title: ok ? "розв'язувач доступний" : "розв'язувач недоступний" }, h("i"), name)),
     ...(health.queue_length ? [h("span.pill.warn", {}, h("i"), `у черзі: ${health.queue_length}`)] : []),
+    ...(STATIC ? [h("span.pill.good.local", { title: "Фото обробляються в цьому браузері й нікуди не надсилаються" }, h("i"), "на пристрої")] : []),
   );
   renderLocHint();
 }

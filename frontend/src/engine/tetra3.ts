@@ -61,23 +61,21 @@ function wasiImports(mem: () => WebAssembly.Memory) {
 export class Tetra3 {
   private constructor(private x: Exports, readonly stars: number) {}
 
-  static async load(wasmUrl: string, dbUrl: string): Promise<Tetra3> {
+  /** wasmUrl — адреса з хешем від Vite (тож кеш без перевірок); db — завантаження бази. */
+  static async load(wasmUrl: string, db: () => Promise<Response>): Promise<Tetra3> {
     let exp: Exports | null = null;
     const imports = { wasi_snapshot_preview1: wasiImports(() => exp!.memory) };
-    const [mod, db] = await Promise.all([
-      WebAssembly.compileStreaming(fetch(wasmUrl)).catch(async () =>
-        WebAssembly.compile(await (await fetch(wasmUrl)).arrayBuffer())),
-      fetch(dbUrl).then((r) => {
-        if (!r.ok) throw new Error(`Не вдалося завантажити базу tetra3: ${r.status}`);
-        return r.arrayBuffer();
-      }),
+    const [mod, dbBuf] = await Promise.all([
+      WebAssembly.compileStreaming(fetch(wasmUrl, { cache: "force-cache" })).catch(async () =>
+        WebAssembly.compile(await (await fetch(wasmUrl, { cache: "force-cache" })).arrayBuffer())),
+      db().then((r) => r.arrayBuffer()),
     ]);
     const inst = await WebAssembly.instantiate(mod, imports);
     exp = inst.exports as unknown as Exports;
     exp._initialize?.();
-    const ptr = exp.t3_alloc(db.byteLength);
-    new Uint8Array(exp.memory.buffer, ptr, db.byteLength).set(new Uint8Array(db));
-    const n = exp.t3_load_db(ptr, db.byteLength);
+    const ptr = exp.t3_alloc(dbBuf.byteLength);
+    new Uint8Array(exp.memory.buffer, ptr, dbBuf.byteLength).set(new Uint8Array(dbBuf));
+    const n = exp.t3_load_db(ptr, dbBuf.byteLength);
     if (n < 0) throw new Error("База tetra3 пошкоджена або іншої версії");
     return new Tetra3(exp, n);
   }

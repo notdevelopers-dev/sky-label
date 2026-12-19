@@ -4,7 +4,8 @@
 import type { Result } from "../api";
 import { J2000_YEAR, type ConstellationLines, type StarCatalog } from "./catalog";
 import { detect, type Detection } from "./detect";
-import { isoUtc, loadImage, type ImageMeta } from "./ingest";
+import { DEFAULT_LOCATION, isoUtc, type Params } from "./common";
+import { loadImage, type ImageMeta } from "./ingest";
 import { PointGrid } from "./linalg";
 import { starsInFrame } from "./projection";
 import { describe, refine, type Solution } from "./refine";
@@ -14,21 +15,6 @@ import { fovHintDeg, solveTetra3, type Tetra3 } from "./tetra3";
 
 const LABEL_MAG_LIMIT = 6.5;
 const RESULT_VERSION = 1;
-
-/** Місце за замовчуванням (як у сервера): Львів. */
-export const DEFAULT_LOCATION = { lat: 49.8397, lon: 24.0297, elevation_m: 300 };
-
-/** Перевірені параметри задачі (як _parse_params на сервері). time — ISO UTC. */
-export interface Params {
-  time?: string;
-  lat?: number;
-  lon?: number;
-  elevation_m?: number;
-  fov_deg?: number;
-  fallback_lat?: number;
-  fallback_lon?: number;
-  fallback_elevation_m?: number;
-}
 
 export interface Engine {
   catalog: StarCatalog;
@@ -228,4 +214,4 @@ function finish(result: Result): Result {
   return result;
 }
 
-export { isoUtc };
+export { DEFAULT_LOCATION, isoUtc, type Params };

@@ -1,10 +1,15 @@
 // Завантаження фото: форма в лівій панелі, «+» на смужці, кнопка на головній,
 // перетягування будь-куди у вікно. Підказка, яке місце візьметься для фото без GPS.
 
-import { api, type Health, type Job } from "./api";
+import { api, STATIC, type Health, type Job } from "./api";
+import { MAX_FILE_MB, maxMegapixels } from "./engine/limits";
 import { toast, uploadFormVisible } from "./layout";
 import { acceptPastedPair, fillTzSelect, fmtPlace, geolocate, getHome, isoWithOffset, setHome } from "./place";
 import { $, h, num } from "./util";
+
+const SUPPORTED = STATIC
+  ? "або натисніть, щоб вибрати · JPG, PNG, WebP; HEIC — у Safari"
+  : "або натисніть, щоб вибрати · JPG, PNG, HEIC, RAW/DNG";
 
 let onUploaded: (job: Job) => void = () => {};
 let health: () => Health | null = () => null;
@@ -81,7 +86,7 @@ export const pickAndUpload = () => $<HTMLInputElement>("#rail-file").click();
 function setFile(f: File | null) {
   $("#dropzone").classList.toggle("has-file", !!f);
   $("#dz-title").textContent = f ? f.name : "Перетягніть фото неба";
-  $("#dz-sub").textContent = f ? `${num(f.size / 1048576, 1)} МБ · натисніть, щоб замінити` : "або натисніть, щоб вибрати · JPG, PNG, HEIC, RAW/DNG";
+  $("#dz-sub").textContent = f ? `${num(f.size / 1048576, 1)} МБ · натисніть, щоб замінити` : SUPPORTED;
   $<HTMLButtonElement>("#btn-send").disabled = !f;
   $("#up-error").textContent = "";
 }
@@ -186,4 +191,17 @@ export function initUpload(opts: { onUploaded: (job: Job) => void; health: () =>
   bindDrop();
   fillTzSelect(field<HTMLSelectElement>("tz"));
   renderLocHint();
+  if (STATIC) staticNotes();
+}
+
+/** Статична версія: що файл не покидає пристрій, які формати й межі. */
+function staticNotes() {
+  $("#dz-sub").textContent = SUPPORTED;
+  $<HTMLInputElement>("#file").accept = ".jpg,.jpeg,.png,.webp,.heic,.heif,.avif,.bmp";
+  $("#up-error").before(h("p.hint.local-hint", {}, "🔒 Фото не покидає пристрій: обробка — у вашому браузері."));
+  $("#help form").before(
+    h("h2", {}, "Де обробляються фото"),
+    h("p", {}, "Усе — у цьому браузері, на вашому пристрої. Фото нікуди не надсилається; кадри й результати зберігаються лише тут і видаляються кнопкою в списку кадрів."),
+    h("p", {}, `Межі для цього пристрою: файл до ${MAX_FILE_MB} МБ, кадр до ${maxMegapixels()} Мп, обробка одного кадру — до 3 хв. `,
+      "Кадри обробляються по одному в окремому потоці, тож сторінка не підвисає; за 2 хв без роботи обробник закривається й звільняє пам'ять."));
 }

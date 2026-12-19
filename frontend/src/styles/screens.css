@@ -71,3 +71,15 @@
 .steps li:nth-child(4) { animation-delay: 3s; }
 .steps li:nth-child(5) { animation-delay: 4s; }
 @keyframes pulse { 0%, 100% { color: var(--muted); } 10%, 20% { color: var(--text); } }
+
+/* ---------------------------------------------------------------- статична версія: обробка на пристрої */
+
+.local-note {
+  display: flex; gap: 12px; align-items: flex-start; text-align: left;
+  max-width: 640px; padding: 12px 16px; border-radius: var(--radius);
+  background: rgba(74, 222, 128, 0.07); border: 1px solid rgba(74, 222, 128, 0.32);
+  color: #cbd5e1; font-size: 14px;
+}
+.local-note b { color: var(--text); }
+.local-icon { font-size: 20px; line-height: 1.2; }
+.local-hint { margin: 0; }

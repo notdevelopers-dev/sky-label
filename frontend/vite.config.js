@@ -3,8 +3,9 @@
 //
 // Статична версія (npm run build:static, режим "static"): без сервера, усе рахується в браузері.
 // Відносні шляхи ("./"), тож dist-static можна викласти в будь-яку теку будь-якого хостингу.
-// Її дані й WASM лежать у static-public (data/ готує scripts/prepare_web_data.py,
-// wasm/ — wasm/tetra3-web/build.sh), а не в public, щоб не потрапляти в серверну збірку.
+// Її дані лежать у static-public/data (готує scripts/prepare_web_data.py), а не в public,
+// щоб не потрапляти в серверну збірку. tetra3.wasm імпортує worker (src/engine), тож він
+// отримує ім'я з хешем, як JS.
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 

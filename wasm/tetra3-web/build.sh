@@ -4,6 +4,5 @@
 set -e
 cd "$(dirname "$0")"
 cargo build --release --target wasm32-wasip1
-mkdir -p ../../frontend/static-public/wasm
-cp target/wasm32-wasip1/release/tetra3_web.wasm ../../frontend/static-public/wasm/tetra3.wasm
-ls -l ../../frontend/static-public/wasm/tetra3.wasm
+cp target/wasm32-wasip1/release/tetra3_web.wasm ../../frontend/src/engine/tetra3.wasm
+ls -l ../../frontend/src/engine/tetra3.wasm

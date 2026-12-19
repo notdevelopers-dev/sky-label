@@ -37,8 +37,11 @@ function median(a: Float32Array): number {
   return n % 2 ? select(a, (n - 1) >> 1) : (select(a, n / 2 - 1) + select(a, n / 2)) / 2;
 }
 
+/** Яскравість пікселя за його індексом. */
+type Lum = (i: number) => number;
+
 /** Фон: медіани блоків 64×64, згладжені медіаною 3×3, білінійно розтягнуті на кадр. */
-function background(img: Float32Array, w: number, h: number, B = 64): Float32Array {
+function background(lum: Lum, w: number, h: number, B = 64): Float32Array {
   const bw = Math.ceil(w / B), bh = Math.ceil(h / B);
   const med = new Float32Array(bw * bh);
   const buf = new Float32Array(B * B);
@@ -47,7 +50,7 @@ function background(img: Float32Array, w: number, h: number, B = 64): Float32Arr
       let k = 0;
       for (let y = 0; y < B; y++) {
         const row = Math.min(by * B + y, h - 1) * w;
-        for (let x = 0; x < B; x++) buf[k++] = img[row + Math.min(bx * B + x, w - 1)];
+        for (let x = 0; x < B; x++) buf[k++] = lum(row + Math.min(bx * B + x, w - 1));
       }
       med[by * bw + bx] = median(buf);
     }
@@ -76,13 +79,13 @@ function background(img: Float32Array, w: number, h: number, B = 64): Float32Arr
   return bg;
 }
 
-/** Гаусове згладжування σ = 1 (роздільне, ядро ±4σ). */
-function gauss(src: Float32Array, w: number, h: number): Float32Array {
+/** Гаусове згладжування σ = 1 (роздільне, ядро ±4σ); tmp — робочий буфер того самого розміру. */
+function gauss(src: Float32Array, w: number, h: number, tmp: Float32Array): Float32Array {
   const r = 4;
   const k = Array.from({ length: 2 * r + 1 }, (_, i) => Math.exp(-((i - r) ** 2) / 2));
   const s = k.reduce((a, b) => a + b, 0);
   for (let i = 0; i < k.length; i++) k[i] /= s;
-  const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+  const out = new Float32Array(w * h);
   for (let y = 0; y < h; y++) {
     const row = y * w;
     for (let x = 0; x < w; x++) {
@@ -106,27 +109,17 @@ function gauss(src: Float32Array, w: number, h: number): Float32Array {
   return out;
 }
 
-/** Максимум у вікні (2r+1)² (роздільний). */
-function maxFilter(src: Float32Array, w: number, h: number, r: number): Float32Array {
-  const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
+/** Максимум у рядку в межах ±r (перший прохід роздільного максимум-фільтра) — у out. */
+function rowMax(src: Float32Array, w: number, h: number, r: number, out: Float32Array): void {
   for (let y = 0; y < h; y++) {
     const row = y * w;
     for (let x = 0; x < w; x++) {
       let m = -Infinity;
       const e = row + Math.min(x + r, w - 1);
       for (let i = row + Math.max(x - r, 0); i <= e; i++) if (src[i] > m) m = src[i];
-      tmp[row + x] = m;
+      out[row + x] = m;
     }
   }
-  for (let y = 0; y < h; y++) {
-    const e = Math.min(y + r, h - 1) * w;
-    for (let x = 0; x < w; x++) {
-      let m = -Infinity;
-      for (let i = Math.max(y - r, 0) * w + x; i <= e + x; i += w) if (tmp[i] > m) m = tmp[i];
-      out[y * w + x] = m;
-    }
-  }
-  return out;
 }
 
 /** Шум за MAD на вибірці до ~1 млн точок. */
@@ -153,28 +146,45 @@ function noise(x: Float32Array): number {
 
 /**
  * gray — яскравість H×W; rgba — 8-бітні пікселі того самого кадру (для растрових
- * зображень: насичено кольорові точки — підписи, вогні — відкидаються).
+ * зображень: насичено кольорові точки — підписи, вогні — відкидаються). Без gray
+ * яскравість береться з rgba як (R + G + B) / 765 на льоту: так кадр займає в пам'яті
+ * на 4 байти на піксель менше. Пік пам'яті — 16 байтів на піксель разом із rgba.
  */
-export function detect(gray: Float32Array, w: number, h: number, rgba?: Uint8ClampedArray | null,
+export function detect(gray: Float32Array | null, w: number, h: number, rgba?: Uint8ClampedArray | null,
   maxSources = 400, kSigma = 5, maxSaturation = 0.6): Detection[] {
-  const bg = background(gray, w, h);
-  const resid = new Float32Array(w * h);
-  for (let i = 0; i < resid.length; i++) resid[i] = gray[i] - bg[i];
-  const smooth = gauss(resid, w, h);
+  let lum: Lum;
+  if (gray) lum = (i) => gray[i];
+  else if (rgba) lum = (i) => Math.fround((rgba[4 * i] + rgba[4 * i + 1] + rgba[4 * i + 2]) / 765);
+  else throw new Error("detect: потрібен gray або rgba");
+  const n = w * h;
+  const resid = background(lum, w, h); // далі на місці фону — залишок
+  for (let i = 0; i < n; i++) resid[i] = lum(i) - resid[i];
+  const tmp = new Float32Array(n);
+  const smooth = gauss(resid, w, h, tmp);
   const sigma = noise(smooth);
-  const mx = maxFilter(smooth, w, h, PEAK_R);
-
+  // Локальні максимуми у вікні 9×9: рядковий максимум для всього кадру, стовпчиковий — лише для кандидатів
+  rowMax(smooth, w, h, PEAK_R, tmp);
+  const thr = kSigma * sigma;
   const cand: number[] = [];
-  for (let y = EDGE; y < h - EDGE; y++)
+  for (let y = EDGE; y < h - EDGE; y++) {
+    const y0 = Math.max(y - PEAK_R, 0) * w, y1 = Math.min(y + PEAK_R, h - 1) * w;
     for (let x = EDGE; x < w - EDGE; x++) {
       const i = y * w + x;
-      if (smooth[i] === mx[i] && smooth[i] > kSigma * sigma) cand.push(i);
+      const v = smooth[i];
+      if (!(v > thr)) continue;
+      let m = -Infinity;
+      for (let j = y0 + x; j <= y1 + x; j += w) if (tmp[j] > m) m = tmp[j];
+      if (v === m) cand.push(i);
     }
+  }
   cand.sort((a, b) => smooth[b] - smooth[a]);
   cand.length = Math.min(cand.length, maxSources * 8);
 
   let vmax = -Infinity;
-  for (let i = 0; i < gray.length; i++) if (gray[i] > vmax) vmax = gray[i];
+  for (let i = 0; i < n; i++) {
+    const v = lum(i);
+    if (v > vmax) vmax = v;
+  }
   const satLevel = vmax * 0.98;
   const out: Detection[] = [];
   for (const i of cand) {
@@ -217,7 +227,7 @@ export function detect(gray: Float32Array, w: number, h: number, rgba?: Uint8Cla
     const ring = s - flux;
     if (elong > 3) continue; // лінія: край рами, слід літака чи супутника
     if (ring / flux > 1.5 && (elong > 1.6 || smooth[i] < 50 * sigma)) continue; // протяжний об'єкт
-    const peak = gray[i];
+    const peak = lum(i);
     const c = resid[i];
     const neigh = (resid[i - w] + resid[i + w] + resid[i - 1] + resid[i + 1]) / 4;
     if (peak < satLevel && c > 0 && neigh < 0.15 * c) continue; // гарячий піксель

@@ -1,8 +1,9 @@
 // Web Worker статичної версії: тримає каталог і tetra3 у пам'яті й обробляє кадри поза головним потоком.
 
-import { loadCatalog } from "./catalog";
+import { DataFiles, loadCatalog } from "./catalog";
 import { process, reobserve, type Engine, type Params } from "./pipeline";
 import { Tetra3 } from "./tetra3";
+import wasmUrl from "./tetra3.wasm?url";
 import type { Result } from "../api";
 
 export type Request =
@@ -18,9 +19,10 @@ let engine: Promise<Engine> | null = null;
 
 function init(base: string): Promise<Engine> {
   engine ??= (async () => {
+    const files = await DataFiles.open(base + "data/");
     const [{ catalog, lines }, tetra3] = await Promise.all([
-      loadCatalog(base + "data/"),
-      Tetra3.load(base + "wasm/tetra3.wasm", base + "data/tetra3.db"),
+      loadCatalog(files),
+      Tetra3.load(wasmUrl, () => files.fetch("tetra3.db")),
     ]);
     return { catalog, lines, tetra3 };
   })();

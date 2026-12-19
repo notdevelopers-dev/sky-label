@@ -88,21 +88,89 @@ export interface ConstellationLines {
   b: number[];
 }
 
-export async function loadCatalog(base: string): Promise<{ catalog: StarCatalog; lines: ConstellationLines | null }> {
+const DATA_CACHE = "skylabel-data";
+
+/**
+ * Файли даних. Якщо поруч є manifest.json (prepare_web_data.py), файл має адресу з хешем вмісту
+ * (`tetra3.db?v=<хеш>`) і зберігається в Cache Storage браузера: повторне відкриття сторінки не
+ * завантажує його знову, доки не зміниться хеш (тоді стара версія видаляється). На HTTP-кеш тут
+ * покладатися не можна: 23-мегабайтний файл браузер може не зберегти чи витіснити першим.
+ * Сам маніфест (~0,3 КБ) щоразу перевіряється на сервері. Великі файли лежать стиснутими (`.gz`)
+ * і розпаковуються тут: не всі хостинги стискають двійкові файли самі.
+ */
+export class DataFiles {
+  private constructor(private base: string, private versions: Record<string, string>, private gz: Set<string>) {}
+
+  static async open(base: string): Promise<DataFiles> {
+    let versions: Record<string, string> = {};
+    const gz = new Set<string>();
+    try {
+      const r = await fetch(base + "manifest.json", { cache: "no-cache" });
+      if (r.ok) {
+        const m = (await r.json()) as { files: Record<string, { sha256: string; gz?: boolean }> };
+        versions = Object.fromEntries(Object.entries(m.files).map(([k, v]) => [k, v.sha256]));
+        for (const [k, v] of Object.entries(m.files)) if (v.gz) gz.add(k);
+      }
+    } catch {
+      // без маніфесту — звичайні адреси й звичайне кешування
+    }
+    return new DataFiles(base, versions, gz);
+  }
+
+  url(name: string): string {
+    const v = this.versions[name];
+    return this.base + name + (this.gz.has(name) ? ".gz" : "") + (v ? `?v=${v}` : "");
+  }
+
+  async fetch(name: string): Promise<Response> {
+    const r = await this.fetchRaw(name);
+    if (!this.gz.has(name)) return r;
+    const buf = await r.arrayBuffer();
+    const b = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+    // Хостинг міг сам віддати .gz із Content-Encoding: gzip — тоді браузер уже розпакував
+    if (b[0] !== 0x1f || b[1] !== 0x8b) return new Response(buf);
+    return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip")));
+  }
+
+  private async fetchRaw(name: string): Promise<Response> {
+    const url = this.url(name);
+    const store = this.versions[name] ? await openCache() : null;
+    const hit = await store?.match(url).catch(() => undefined);
+    if (hit) return hit;
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`Не вдалося завантажити ${name}: ${r.status}`);
+    if (store) {
+      try {
+        await store.put(url, r.clone());
+        // Попередні версії цього ж файлу більше не знадобляться
+        for (const req of await store.keys())
+          if (req.url !== url && new URL(req.url).pathname === new URL(url).pathname) await store.delete(req);
+      } catch {
+        // немає місця чи сховище заборонене — просто без кешу
+      }
+    }
+    return r;
+  }
+}
+
+/** Cache Storage, якщо він є (лише на https чи localhost). */
+async function openCache(): Promise<Cache | null> {
+  try {
+    return typeof caches === "undefined" ? null : await caches.open(DATA_CACHE);
+  } catch {
+    return null;
+  }
+}
+
+export async function loadCatalog(files: DataFiles): Promise<{ catalog: StarCatalog; lines: ConstellationLines | null }> {
   const [bin, names, lines] = await Promise.all([
-    fetchOk(base + "stars.bin").then((r) => r.arrayBuffer()),
-    fetchOk(base + "names.json").then((r) => r.json()),
-    fetch(base + "constellations.json").then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    files.fetch("stars.bin").then((r) => r.arrayBuffer()),
+    files.fetch("names.json").then((r) => r.json()),
+    files.fetch("constellations.json").then((r) => r.json()).catch(() => null),
   ]);
   const n = new DataView(bin).getUint32(0, true);
   const f32 = (k: number) => new Float32Array(bin, 4 + k * n * 4, n);
   const i32 = (k: number) => new Int32Array(bin, 4 + k * n * 4, n);
   const catalog = new StarCatalog(f32(0), f32(1), f32(2), f32(3), f32(4), i32(5), i32(6), names);
   return { catalog, lines };
-}
-
-export async function fetchOk(url: string): Promise<Response> {
-  const r = await fetch(url);
-  if (!r.ok) throw new Error(`Не вдалося завантажити ${url.split("/").pop()}: ${r.status}`);
-  return r;
 }

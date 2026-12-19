@@ -3,6 +3,8 @@
 // RAW/DNG у статичній версії поки не підтримуються (для лінійних DNG потрібен свій декодер JPEG XL).
 
 import exifr from "exifr";
+import { isoUtc } from "./common";
+import { checkPixels, imageSize } from "./limits";
 
 export interface ImageMeta {
   time_utc: string | null;
@@ -19,7 +21,8 @@ export interface ImageMeta {
 }
 
 export interface LoadedImage {
-  gray: Float32Array;
+  /** Яскравість; null — рахувати з rgba на льоту (detect), щоб не тримати ще 4 байти на піксель. */
+  gray: Float32Array | null;
   rgba: Uint8ClampedArray;
   width: number;
   height: number;
@@ -30,13 +33,6 @@ export interface LoadedImage {
 const RAW_EXTENSIONS = new Set([
   "dng", "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "srw", "3fr", "iiq", "rwl", "x3f",
 ]);
-
-/** Час UTC у форматі Python isoformat: 2024-11-01T20:30:01+00:00 (дробова частина — лише якщо є). */
-export function isoUtc(d: Date): string {
-  const s = d.toISOString();
-  const ms = d.getUTCMilliseconds();
-  return (ms ? s.slice(0, 23) + "000" : s.slice(0, 19)) + "+00:00";
-}
 
 /** Число з тегу EXIF. Раціональні значення exifr без reviveValues віддає як [чисельник, знаменник]. */
 const num = (v: unknown): number | null => {
@@ -108,6 +104,9 @@ export async function loadImage(buf: ArrayBuffer, name: string, type: string): P
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   if (RAW_EXTENSIONS.has(ext))
     throw new Error("RAW і DNG у статичній версії поки не підтримуються. Завантажте JPG, PNG чи HEIC.");
+  // Розмір — із заголовка, до декодування: завеликий кадр не встигне з'їсти пам'ять
+  const size = imageSize(buf);
+  if (size) checkPixels(size.width, size.height);
   const meta = await readMeta(buf);
   let bmp: ImageBitmap;
   try {
@@ -118,13 +117,18 @@ export async function loadImage(buf: ArrayBuffer, name: string, type: string): P
       : `Браузер не зміг відкрити файл ${name}.`);
   }
   const { width, height } = bmp;
+  try {
+    checkPixels(width, height); // для форматів, чий заголовок не розбирається (HEIC, AVIF…)
+  } catch (e) {
+    bmp.close();
+    throw e;
+  }
   const canvas = new OffscreenCanvas(width, height);
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) throw new Error("Немає 2D-контексту для читання пікселів");
   ctx.drawImage(bmp, 0, 0);
   bmp.close();
   const rgba = ctx.getImageData(0, 0, width, height).data;
-  const gray = new Float32Array(width * height);
-  for (let i = 0, p = 0; i < gray.length; i++, p += 4) gray[i] = (rgba[p] + rgba[p + 1] + rgba[p + 2]) / 765;
-  return { gray, rgba, width, height, kind: "raster", meta };
+  canvas.width = canvas.height = 0; // звільнити буфер полотна, не чекаючи збирача сміття
+  return { gray: null, rgba, width, height, kind: "raster", meta };
 }
