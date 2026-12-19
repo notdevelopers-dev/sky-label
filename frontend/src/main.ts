@@ -28,6 +28,7 @@ let health: Health | null = null;
 let currentId: string | null = null;
 let current: { viewer: Viewer; panel: ResultPanel } | null = null;
 let pollTimer = 0;
+let wasBusy = false;
 
 const main = $("#main");
 const routeId = () => location.hash.match(/^#\/([0-9a-f]{32})$/)?.[1] ?? null;
@@ -72,7 +73,9 @@ async function refreshJobs() {
     /* сервер перезапускається — спробуємо пізніше */
   }
   const busy = jobs.some((j) => j.status === "queued" || j.status === "running");
-  if (busy) loadHealth();
+  // Ще раз і після того, як черга спорожніла, інакше лічильник черги лишається старим
+  if (busy || wasBusy) loadHealth();
+  wasBusy = busy;
   pollTimer = window.setTimeout(refreshJobs, busy ? 1500 : 10000);
 }
 

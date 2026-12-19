@@ -6,7 +6,7 @@
 
 Ідеї, архітектура й результати перевірок описані в [IDEAS.md](IDEAS.md).
 
-**Стан:** готові бекенд (HTTP API) і вебсторінка.
+**Стан:** готові бекенд (HTTP API) і вебсторінка. Є прототип статичної версії без сервера: усе рахується в браузері (див. «Статична версія»).
 
 ## Запуск у Docker
 
@@ -62,6 +62,28 @@ ASTRO_CATALOG_DIR=./catalog python -m sky_label.cli photo.dng --out result.json 
 Перевірка точності після змін у пошуку зір чи уточненні: `ASTRO_CATALOG_DIR=./catalog python scripts/check_accuracy.py` (синтетичні кадри з відомою «правдою»: без дисторсії, бочка, «хвиляста» дисторсія телефона, вузьке поле; зорі по всьому кадру, лише в половині чи чверті, лише яскраві; похибка рахується по всьому кадру, зокрема там, де зір немає; код 1, якщо щось поза порогами).
 
 Для роботи над сторінкою з гарячим перезавантаженням: запустіть сервер, а поруч `cd frontend && npm run dev` (Vite на `http://localhost:5173/static/`, запити `/api` йдуть на `127.0.0.1:8080`; інша адреса — через `ASTRO_API`).
+
+## Статична версія (без сервера, прототип)
+
+Та сама сторінка, але без бекенду: кадр обробляється в самому браузері (Web Worker), а кадри й результати зберігаються в IndexedDB. Фото нікуди не вивантажується. Збірка — набір статичних файлів з відносними шляхами, тож її можна викласти на будь-який хостинг (GitHub Pages тощо) чи відкрити з `python -m http.server`.
+
+```bash
+python scripts/prepare_data.py --out ./catalog                    # як для сервера
+python scripts/prepare_web_data.py --catalog ./catalog            # дані для браузера → frontend/static-public/data
+(cd frontend && npm ci && npm run build:static)                   # сайт у frontend/dist-static
+(cd frontend/dist-static && python3 -m http.server 8000)          # http://localhost:8000
+```
+
+- `npm run dev:static` — те саме з гарячим перезавантаженням. Серверна збірка (`npm run build`) від цього не змінюється й рушія не містить.
+- Що завантажує браузер при першому відкритті: база tetra3 (23 МБ, gzip ~16 МБ), каталог зір (1,2 МБ), tetra3 у WebAssembly (0,3 МБ), код (~0,3 МБ). Далі — з кешу.
+- Обробка кадру 12 Мп у Chromium на ПК: ~3 с від вибору файлу до показу результату. Зміна часу чи місця — ~1 с.
+- Рушій (`frontend/src/engine`) — порт конвеєра з Python на TypeScript, а tetra3 — та сама бібліотека, зібрана у WebAssembly (`wasm/tetra3-web`, збірка `./build.sh`, потрібні Rust і `rustup target add wasm32-wasip1`; готовий `tetra3.wasm` лежить у репозиторії). На синтетичних кадрах `check_accuracy.py` результати збігаються з Python до 0,01 px: перевірка — `ASTRO_CATALOG_DIR=./catalog python scripts/check_accuracy_web.py`.
+- Відмінності від сервера:
+  - лише JPG, PNG, WebP, AVIF (HEIC — лише в Safari); RAW і DNG поки не читаються;
+  - менша база tetra3: поле зору 10–90°, а не 5–90°;
+  - немає запасного розв'язувача astrometry.net;
+  - ефемерида — [astronomy-engine](https://github.com/cosinekitty/astronomy) замість de421: планети до 7–16″, Місяць до 18″ від de421; висоти зір без річної аберації (до ~20″);
+  - кадри видно лише в тому браузері, де їх обробили.
 
 ## Налаштування (змінні середовища)
 
@@ -161,5 +183,6 @@ Vite + TypeScript без фреймворків (`frontend/`), усе працю
 - **JPL DE421** через пакет [skyfield-data](https://github.com/brunobord/skyfield-data) (MIT): ефемерида на 1900–2050 роки.
 - **Gaia DR3** через пакет `gaia-catalog` (залежність tetra3rs): база шаблонів для tetra3rs.
 - **astrometry.net** та індекси Tycho-2 з репозиторію Ubuntu.
+- Статична версія: [astronomy-engine](https://github.com/cosinekitty/astronomy) (MIT) — положення планет, Місяця й Сонця; [exifr](https://github.com/MikeKovarik/exifr) (MIT) — EXIF; [tetra3](https://github.com/ssmichael1/tetra3rs) (MIT і Apache-2.0) — розв'язувач у WebAssembly.
 
 Код проєкту — під ліцензією MIT (див. [LICENSE](LICENSE)).

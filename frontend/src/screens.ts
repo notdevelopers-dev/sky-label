@@ -1,6 +1,6 @@
 // Екрани головної області, крім результату: вітання, обробка, помилка, «не знайдено».
 
-import type { Job } from "./api";
+import { STATIC, type Job } from "./api";
 import { pickAndUpload } from "./upload";
 import { $, duration, h, icon } from "./util";
 
@@ -38,7 +38,7 @@ export function pendingScreen(job: Job): HTMLElement {
       h("h1.pending-stage", {}, pendingStage(job)),
       h("p.muted", {}, "минуло ", h("span.pending-time", {}, pendingElapsed(job))),
       h("ol.steps", {},
-        ["Читання файлу й EXIF", "Пошук зір на кадрі", "Plate solving: tetra3rs → astrometry.net", "Уточнення за каталогом HYG", "Планети, Місяць, сітка висоти"].map((t) => h("li", {}, t)))));
+        ["Читання файлу й EXIF", "Пошук зір на кадрі", STATIC ? "Plate solving: tetra3 у браузері" : "Plate solving: tetra3rs → astrometry.net", "Уточнення за каталогом HYG", "Планети, Місяць, сітка висоти"].map((t) => h("li", {}, t)))));
 }
 
 /** Оновити вже показаний екран обробки, не перемальовуючи анімацію. */
@@ -46,8 +46,10 @@ export function updatePending(el: HTMLElement, job: Job) {
   $(".pending-stage", el).textContent = pendingStage(job);
   $(".pending-time", el).textContent = pendingElapsed(job);
   const img = $<HTMLImageElement>(".pending-img img", el);
-  // Прев'ю з'являється лише після читання файлу: поки задача в черзі, його не просимо
-  if (img && !img.naturalWidth && job.status === "running") img.src = `${job.links.preview}?t=${Date.now()}`;
+  // Прев'ю з'являється лише після читання файлу: поки задача в черзі, його не просимо.
+  // У статичній версії прев'ю — це сам файл (blob:), він є одразу.
+  if (img && !img.naturalWidth && job.status === "running" && !job.links.preview.startsWith("blob:"))
+    img.src = `${job.links.preview}?t=${Date.now()}`;
 }
 
 export function failedScreen(job: Job, onDelete: () => void): HTMLElement {

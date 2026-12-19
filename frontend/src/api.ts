@@ -138,7 +138,9 @@ export interface ObservationUpdate {
   elevation_m?: number;
 }
 
-export class ApiError extends Error {}
+// Окремим модулем, бо його імпортує й engine/local.ts (цикл з await import() завис би)
+export { ApiError } from "./errors";
+import { ApiError } from "./errors";
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init);

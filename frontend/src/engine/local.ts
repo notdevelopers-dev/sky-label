@@ -2,7 +2,7 @@
 // Кадри й результати — в IndexedDB, обробка — у Web Worker (worker.ts), по одному кадру за раз.
 
 import type { Health, Job, ObservationUpdate, Result } from "../api";
-import { ApiError } from "../api";
+import { ApiError } from "../errors";
 import { DEFAULT_LOCATION, isoUtc, type Params } from "./pipeline";
 import type { Reply, Request } from "./worker";
 

@@ -25,6 +25,9 @@ ASTRO_CATALOG_DIR=./catalog python -m sky_label.cli photo.jpg --time 2024-11-01T
 - Type-check the frontend: `cd frontend && npm run typecheck`. `npm run build` type-checks too.
 - Unit tests (no catalog or network needed): `pip install -r requirements-dev.txt && python -m pytest`. Run a single test with `python -m pytest tests/test_distortion.py::test_choose_prefers_plain_tan_without_distortion`. They cover projection helpers, the distortion fit and model choice, location priority and observation warnings, and API parameter validation.
 - Accuracy check after touching detection, solving or refinement: `ASTRO_CATALOG_DIR=./catalog python scripts/check_accuracy.py`. It renders 16 synthetic frames from known WCS (no distortion, barrel, the wavy distortion measured on a real Galaxy S24 Ultra frame, narrow field; stars everywhere, in one half, one quarter, bright only), runs detection → tetra3rs → refine and measures error over the whole frame, including the empty parts. It exits 1 if any case leaves its threshold in `LIMITS`.
+- Static (backend-free) build: `python scripts/prepare_web_data.py --catalog ./catalog` (writes `frontend/static-public/data`, git-ignored), then `cd frontend && npm run build:static` (→ `frontend/dist-static`, relative paths) or `npm run dev:static`.
+- Accuracy check of the TS engine: `ASTRO_CATALOG_DIR=./catalog python scripts/check_accuracy_web.py`. Same 16 frames and `LIMITS` as `check_accuracy.py`, solved by `frontend/scripts/check-frame.mts` in Node via `tsx`. Run it after touching `frontend/src/engine`; its numbers should match the Python ones to ~0.01 px.
+- Rebuild the tetra3 WebAssembly module (only after changing `wasm/tetra3-web`): `rustup target add wasm32-wasip1 && wasm/tetra3-web/build.sh`. The built `frontend/static-public/wasm/tetra3.wasm` is committed.
 - There is no configured linter.
 - Docker: `docker build -t sky-label .` and `docker run --rm -p 127.0.0.1:8080:8080 -v sky-label-data:/data sky-label`. Docker Hub is blocked from the Claude cloud environment, so the image cannot be built there; verify the steps by running them directly (venv, `prepare_data.py`, `scripts/entrypoint.sh`).
 
@@ -109,3 +112,13 @@ Vite `base` is `/static/`.
 - `wcs.ts` is a JS TAN-SIP pix→sky plus approximate alt/az, used only for the live cursor readout.
 - `storage.ts` wraps localStorage so a blocked storage never breaks the page. Keys: `astro-ui` (panel state), `astro-home` (the usual place), `astro-night` (red night mode).
 - `styles/*.css` is one cascade split by area. `main.ts` imports the files in a fixed order, and that order matters.
+
+### Static version (`frontend/src/engine`, prototype)
+
+`vite --mode static` builds the same page without a server. `api.ts` exports `api`: the HTTP client normally, `engine/local.ts` in static mode (loaded with `await import()`, so the server build drops the engine). `ApiError` lives in `errors.ts` because `local.ts` needs it, and importing it from `api.ts` would deadlock the top-level await cycle.
+
+- `local.ts` implements the same calls as the HTTP API: jobs and original files in IndexedDB (`skylabel`), one job at a time, `links.preview`/`original` are blob URLs of the original file. Params are validated like `server._parse_params`.
+- `worker.ts` (Web Worker) holds the catalog and tetra3 and runs `pipeline.process` / `pipeline.reobserve`. Results have the same `Result` shape as `result.json`.
+- The engine is a module-by-module port of the Python pipeline: `ingest` (browser decoding + exifr; no RAW/DNG yet), `detect` (= `stars.py`), `sip` and `projection` (TAN-SIP WCS with a Newton inverse instead of astropy), `distortion`, `refine` (= `solve.refine`/`describe`), `tetra3` (WASM loader with a minimal WASI shim + FOV sweep), `sky` (astronomy-engine instead of skyfield/de421), `catalog`. When you change pipeline logic in Python, change the TS twin too, and run both accuracy scripts.
+- `wasm/tetra3-web` is a C-ABI `cdylib` for `wasm32-wasip1` around the `tetra3` crate (no wasm-bindgen). Its tetra3 version must match the `tetra3rs` that `prepare_web_data.py` uses to write `tetra3.db`.
+- Static-only assets live in `frontend/static-public` (Vite `publicDir` in static mode), so the server build never ships the data or the WASM.

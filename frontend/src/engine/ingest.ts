@@ -38,8 +38,13 @@ export function isoUtc(d: Date): string {
   return (ms ? s.slice(0, 23) + "000" : s.slice(0, 19)) + "+00:00";
 }
 
+/** Число з тегу EXIF. Раціональні значення exifr без reviveValues віддає як [чисельник, знаменник]. */
 const num = (v: unknown): number | null => {
-  const x = Array.isArray(v) ? v[0] : v;
+  let x = v;
+  if (ArrayBuffer.isView(v) || Array.isArray(v)) {
+    const a = v as ArrayLike<number>;
+    x = a.length === 2 && a[1] ? a[0] / a[1] : a[0];
+  }
   return typeof x === "number" && Number.isFinite(x) ? x : null;
 };
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim().replace(/\0+$/, "") : null);
@@ -79,7 +84,8 @@ export async function readMeta(buf: ArrayBuffer): Promise<ImageMeta> {
   m.exposure_s = num(t.ExposureTime);
   m.focal_length_mm = num(t.FocalLength);
   m.focal_length_35mm = num(t.FocalLengthIn35mmFormat) || null;
-  const iso = num(t.ISO) ?? num(t.ISOSpeedRatings);
+  const isoTag = (t.ISO ?? t.ISOSpeedRatings) as unknown;
+  const iso = typeof isoTag === "number" ? isoTag : ArrayBuffer.isView(isoTag) || Array.isArray(isoTag) ? (isoTag as ArrayLike<number>)[0] : null;
   m.iso = iso ? Math.round(iso) : null;
   m.make = str(t.Make);
   m.model = str(t.Model);
