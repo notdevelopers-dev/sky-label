@@ -1,0 +1,176 @@
+// Розв'язувач tetra3 у WebAssembly (wasm/tetra3-web) і початкове наближення TAN.
+// Відповідник solve.solve_tetra3: перебір оцінок поля зору, потім TAN за вибіркою точок.
+
+import { fit } from "./distortion";
+import type { Detection } from "./detect";
+import type { SipWcs } from "./sip";
+
+interface Exports {
+  memory: WebAssembly.Memory;
+  _initialize?: () => void;
+  t3_alloc(len: number): number;
+  t3_free(ptr: number, len: number): void;
+  t3_load_db(ptr: number, len: number): number;
+  t3_solve(cents: number, n: number, w: number, h: number, fovDeg: number, timeoutMs: number): number;
+  t3_info(out: number): number;
+  t3_pixel_to_world(x: number, y: number, out: number): number;
+}
+
+/** Мінімальна заглушка WASI: модулю потрібні лише годинник, випадкові числа й вивід помилок. */
+function wasiImports(mem: () => WebAssembly.Memory) {
+  const ENOSYS = 52;
+  return {
+    clock_time_get(_id: number, _precision: bigint, out: number) {
+      const ns = BigInt(Math.round((performance.timeOrigin + performance.now()) * 1e6));
+      new DataView(mem().buffer).setBigUint64(out, ns, true);
+      return 0;
+    },
+    random_get(buf: number, len: number) {
+      crypto.getRandomValues(new Uint8Array(mem().buffer, buf, len));
+      return 0;
+    },
+    environ_sizes_get(count: number, size: number) {
+      const dv = new DataView(mem().buffer);
+      dv.setUint32(count, 0, true);
+      dv.setUint32(size, 0, true);
+      return 0;
+    },
+    environ_get: () => 0,
+    fd_write(_fd: number, iovs: number, iovsLen: number, nwritten: number) {
+      const dv = new DataView(mem().buffer);
+      let total = 0;
+      let text = "";
+      for (let i = 0; i < iovsLen; i++) {
+        const ptr = dv.getUint32(iovs + i * 8, true);
+        const len = dv.getUint32(iovs + i * 8 + 4, true);
+        text += new TextDecoder().decode(new Uint8Array(mem().buffer, ptr, len));
+        total += len;
+      }
+      if (text.trim()) console.warn("tetra3:", text.trim());
+      dv.setUint32(nwritten, total, true);
+      return 0;
+    },
+    proc_exit(code: number) {
+      throw new Error(`tetra3 завершився з кодом ${code}`);
+    },
+    fd_close: () => ENOSYS,
+    fd_seek: () => ENOSYS,
+  };
+}
+
+export class Tetra3 {
+  private constructor(private x: Exports, readonly stars: number) {}
+
+  static async load(wasmUrl: string, dbUrl: string): Promise<Tetra3> {
+    let exp: Exports | null = null;
+    const imports = { wasi_snapshot_preview1: wasiImports(() => exp!.memory) };
+    const [mod, db] = await Promise.all([
+      WebAssembly.compileStreaming(fetch(wasmUrl)).catch(async () =>
+        WebAssembly.compile(await (await fetch(wasmUrl)).arrayBuffer())),
+      fetch(dbUrl).then((r) => {
+        if (!r.ok) throw new Error(`Не вдалося завантажити базу tetra3: ${r.status}`);
+        return r.arrayBuffer();
+      }),
+    ]);
+    const inst = await WebAssembly.instantiate(mod, imports);
+    exp = inst.exports as unknown as Exports;
+    exp._initialize?.();
+    const ptr = exp.t3_alloc(db.byteLength);
+    new Uint8Array(exp.memory.buffer, ptr, db.byteLength).set(new Uint8Array(db));
+    const n = exp.t3_load_db(ptr, db.byteLength);
+    if (n < 0) throw new Error("База tetra3 пошкоджена або іншої версії");
+    return new Tetra3(exp, n);
+  }
+
+  /** Розв'язок за центрами від центру кадру. null — не знайдено. */
+  solve(cents: [number, number, number][], width: number, height: number, fovDeg: number, timeoutMs = 3000) {
+    const x = this.x;
+    const bytes = cents.length * 12;
+    const ptr = x.t3_alloc(bytes);
+    const out = x.t3_alloc(32);
+    try {
+      new Float32Array(x.memory.buffer, ptr, cents.length * 3).set(cents.flat());
+      if (x.t3_solve(ptr, cents.length, width, height, fovDeg, timeoutMs) !== 1) return null;
+      x.t3_info(out);
+      const [matches, rmse, prob, ms] = new Float64Array(x.memory.buffer, out, 4);
+      return { matches, rmseArcsec: rmse, probability: prob, ms };
+    } finally {
+      x.t3_free(ptr, bytes);
+      x.t3_free(out, 32);
+    }
+  }
+
+  /** Піксель від центру кадру → RA, Dec за останнім розв'язком. */
+  pixelToWorld(x: number, y: number): [number, number] {
+    const out = this.x.t3_alloc(16);
+    try {
+      this.x.t3_pixel_to_world(x, y, out);
+      const [ra, dec] = new Float64Array(this.x.memory.buffer, out, 2);
+      return [ra, dec];
+    } finally {
+      this.x.t3_free(out, 16);
+    }
+  }
+}
+
+const T3_CENTROIDS = 80;
+// Крок ~1,25×: tetra3 знаходить розв'язок, якщо оцінка поля в межах приблизно ±30 %
+const FOV_SWEEP = [30.5, 38, 24.4, 47.7, 19.5, 59.6, 15.6, 74.5, 12.5, 90, 10, 8];
+
+/** Горизонтальне поле зору з еквівалентної фокусної (за діагоналлю кадру 35 мм). */
+export function fovHintDeg(focal35: number | null, width: number, height: number): number | null {
+  if (!focal35 || focal35 <= 0) return null;
+  const halfDiag = Math.atan(43.27 / (2 * focal35));
+  return (2 * Math.atan((Math.tan(halfDiag) * width) / Math.hypot(width, height)) * 180) / Math.PI;
+}
+
+function fovCandidates(hint: number | null): number[] {
+  const out: number[] = hint ? [hint, hint * 0.8, hint * 1.25] : [];
+  for (const f of FOV_SWEEP) if (out.every((o) => Math.abs(f / o - 1) > 0.12)) out.push(f);
+  return out;
+}
+
+export interface InitialSolution {
+  solver: string;
+  wcs: SipWcs;
+  solveMs: number;
+  info: Record<string, unknown>;
+}
+
+export function solveTetra3(t3: Tetra3, dets: Detection[], width: number, height: number,
+  fovHint: number | null): InitialSolution | null {
+  const cents = dets.slice(0, T3_CENTROIDS).map(([x, y, f]) => [x - width / 2, y - height / 2, f] as [number, number, number]);
+  const t0 = performance.now();
+  const tried: number[] = [];
+  for (const fov of fovCandidates(fovHint)) {
+    tried.push(Math.round(fov * 10) / 10);
+    const r = t3.solve(cents, width, height, fov);
+    if (!r) continue;
+    // TAN з вибірки 9×7 точок кадру; точка дотику — центр кадру
+    const xs: number[] = [], ys: number[] = [], ra: number[] = [], dec: number[] = [];
+    for (let j = 0; j < 7; j++)
+      for (let i = 0; i < 9; i++) {
+        const x = ((width - 1) * i) / 8, y = ((height - 1) * j) / 6;
+        const [a, d] = t3.pixelToWorld(x - width / 2, y - height / 2);
+        if (!Number.isFinite(a) || !Number.isFinite(d)) continue;
+        xs.push(x);
+        ys.push(y);
+        ra.push(a);
+        dec.push(d);
+      }
+    const [c_ra, c_dec] = t3.pixelToWorld(0, 0);
+    const wcs = fit(xs, ys, ra, dec, width, height, c_ra, c_dec, [1, []]).toWcs();
+    return {
+      solver: "tetra3 (WASM)",
+      wcs,
+      solveMs: performance.now() - t0,
+      info: {
+        fov_tried_deg: tried,
+        matches: r.matches,
+        rmse_arcsec: Math.round(r.rmseArcsec * 10) / 10,
+        probability: r.probability,
+      },
+    };
+  }
+  return null;
+}

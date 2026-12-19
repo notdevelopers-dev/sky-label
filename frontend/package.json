@@ -6,10 +6,16 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "build:static": "tsc --noEmit && vite build --mode static",
+    "dev:static": "vite --mode static"
   },
   "devDependencies": {
     "typescript": "7.0.2",
     "vite": "8.3.5"
+  },
+  "dependencies": {
+    "astronomy-engine": "^2.1.19",
+    "exifr": "^7.1.3"
   }
 }

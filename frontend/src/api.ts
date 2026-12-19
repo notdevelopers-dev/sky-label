@@ -1,4 +1,6 @@
 // Типи й виклики HTTP API бекенда (див. sky_label/server.py і README).
+// У статичній збірці (npm run build:static) замість сервера — engine/local.ts: усе рахується в браузері.
+
 
 export type JobStatus = "queued" | "running" | "done" | "failed";
 
@@ -152,7 +154,7 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   return (r.status === 204 ? undefined : await r.json()) as T;
 }
 
-export const api = {
+const httpApi = {
   health: () => call<Health>("/api/health"),
   jobs: () => call<Job[]>("/api/jobs"),
   job: (id: string) => call<Job>(`/api/jobs/${id}`),
@@ -184,3 +186,8 @@ export const api = {
     });
   },
 };
+
+/** Статична збірка (vite --mode static) обходиться без сервера. */
+export const STATIC = import.meta.env.MODE === "static";
+// У серверній збірці гілка з import() вирізається разом з усім рушієм
+export const api: typeof httpApi = STATIC ? (await import("./engine/local")).localApi : httpApi;

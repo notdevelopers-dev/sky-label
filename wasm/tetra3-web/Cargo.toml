@@ -1,5 +1,5 @@
 # Обгортка tetra3 для браузера: модуль WebAssembly з простим C-ABI (без wasm-bindgen).
-# Збірка: ./build.sh → frontend/public/wasm/tetra3.wasm
+# Збірка: ./build.sh → frontend/static-public/wasm/tetra3.wasm
 [package]
 name = "tetra3-web"
 version = "0.1.0"

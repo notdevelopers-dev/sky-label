@@ -1,0 +1,124 @@
+// Читання фото в браузері (у Web Worker) і метаданих EXIF. Відповідник sky_label/ingest.py.
+// Декодує сам браузер: JPG, PNG, WebP, AVIF, BMP скрізь, HEIC — лише в Safari.
+// RAW/DNG у статичній версії поки не підтримуються (для лінійних DNG потрібен свій декодер JPEG XL).
+
+import exifr from "exifr";
+
+export interface ImageMeta {
+  time_utc: string | null;
+  local_time_without_offset: string | null;
+  exposure_s: number | null;
+  focal_length_mm: number | null;
+  focal_length_35mm: number | null;
+  iso: number | null;
+  make: string | null;
+  model: string | null;
+  gps_lat: number | null;
+  gps_lon: number | null;
+  gps_elevation_m: number | null;
+}
+
+export interface LoadedImage {
+  gray: Float32Array;
+  rgba: Uint8ClampedArray;
+  width: number;
+  height: number;
+  kind: "raster";
+  meta: ImageMeta;
+}
+
+const RAW_EXTENSIONS = new Set([
+  "dng", "cr2", "cr3", "nef", "nrw", "arw", "srf", "sr2", "raf", "orf", "rw2", "pef", "srw", "3fr", "iiq", "rwl", "x3f",
+]);
+
+/** Час UTC у форматі Python isoformat: 2024-11-01T20:30:01+00:00 (дробова частина — лише якщо є). */
+export function isoUtc(d: Date): string {
+  const s = d.toISOString();
+  const ms = d.getUTCMilliseconds();
+  return (ms ? s.slice(0, 23) + "000" : s.slice(0, 19)) + "+00:00";
+}
+
+const num = (v: unknown): number | null => {
+  const x = Array.isArray(v) ? v[0] : v;
+  return typeof x === "number" && Number.isFinite(x) ? x : null;
+};
+const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim().replace(/\0+$/, "") : null);
+
+function gpsCoord(v: unknown, ref: unknown): number | null {
+  if (!Array.isArray(v) || v.length !== 3 || typeof ref !== "string") return null;
+  const deg = v[0] + v[1] / 60 + v[2] / 3600;
+  if (!Number.isFinite(deg)) return null;
+  return /^[SW]/i.test(ref.trim()) ? -deg : deg;
+}
+
+export async function readMeta(buf: ArrayBuffer): Promise<ImageMeta> {
+  const m: ImageMeta = {
+    time_utc: null, local_time_without_offset: null, exposure_s: null, focal_length_mm: null,
+    focal_length_35mm: null, iso: null, make: null, model: null, gps_lat: null, gps_lon: null, gps_elevation_m: null,
+  };
+  let t: Record<string, unknown> | undefined;
+  try {
+    t = await exifr.parse(buf, { tiff: true, exif: true, gps: true, reviveValues: false, translateValues: false, mergeOutput: true });
+  } catch {
+    return m;
+  }
+  if (!t) return m;
+
+  const dto = str(t.DateTimeOriginal) ?? str(t.DateTime);
+  const mt = dto?.match(/^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)$/);
+  if (mt) {
+    let local = `${mt[1]}-${mt[2]}-${mt[3]}T${mt[4]}:${mt[5]}:${mt[6]}`;
+    const sub = str(t.SubSecTimeOriginal) ?? (typeof t.SubSecTimeOriginal === "number" ? String(t.SubSecTimeOriginal) : null);
+    if (sub && /^\d+$/.test(sub)) local += "." + sub.padEnd(6, "0").slice(0, 6);
+    const off = str(t.OffsetTimeOriginal) ?? str(t.OffsetTime);
+    if (off && /^[+-]\d\d:\d\d$/.test(off)) {
+      const d = new Date(local.slice(0, 23) + off);
+      if (!Number.isNaN(d.getTime())) m.time_utc = isoUtc(d);
+    } else m.local_time_without_offset = local;
+  }
+  m.exposure_s = num(t.ExposureTime);
+  m.focal_length_mm = num(t.FocalLength);
+  m.focal_length_35mm = num(t.FocalLengthIn35mmFormat) || null;
+  const iso = num(t.ISO) ?? num(t.ISOSpeedRatings);
+  m.iso = iso ? Math.round(iso) : null;
+  m.make = str(t.Make);
+  m.model = str(t.Model);
+  const lat = gpsCoord(t.GPSLatitude, t.GPSLatitudeRef);
+  const lon = gpsCoord(t.GPSLongitude, t.GPSLongitudeRef);
+  if (lat !== null && lon !== null && !(lat === 0 && lon === 0)) {
+    m.gps_lat = lat;
+    m.gps_lon = lon;
+    const alt = num(t.GPSAltitude);
+    if (alt !== null) {
+      const ref = t.GPSAltitudeRef;
+      const below = (Array.isArray(ref) || ref instanceof Uint8Array ? ref[0] : ref) === 1;
+      m.gps_elevation_m = below ? -alt : alt;
+    }
+  }
+  return m;
+}
+
+export async function loadImage(buf: ArrayBuffer, name: string, type: string): Promise<LoadedImage> {
+  const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  if (RAW_EXTENSIONS.has(ext))
+    throw new Error("RAW і DNG у статичній версії поки не підтримуються. Завантажте JPG, PNG чи HEIC.");
+  const meta = await readMeta(buf);
+  let bmp: ImageBitmap;
+  try {
+    bmp = await createImageBitmap(new Blob([buf], { type }), { imageOrientation: "from-image" });
+  } catch {
+    throw new Error(ext === "heic" || ext === "heif"
+      ? "Цей браузер не відкриває HEIC (це вміє Safari). Збережіть фото як JPG."
+      : `Браузер не зміг відкрити файл ${name}.`);
+  }
+  const { width, height } = bmp;
+  const canvas = new OffscreenCanvas(width, height);
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  if (!ctx) throw new Error("Немає 2D-контексту для читання пікселів");
+  ctx.drawImage(bmp, 0, 0);
+  bmp.close();
+  const rgba = ctx.getImageData(0, 0, width, height).data;
+  const gray = new Float32Array(width * height);
+  for (let i = 0, p = 0; i < gray.length; i++, p += 4) gray[i] = (rgba[p] + rgba[p + 1] + rgba[p + 2]) / 765;
+  return { gray, rgba, width, height, kind: "raster", meta };
+}

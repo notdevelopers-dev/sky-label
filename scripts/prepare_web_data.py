@@ -1,0 +1,96 @@
+"""Готує дані для статичної версії сторінки (усе рахується в браузері).
+
+Бере каталог, уже зібраний prepare_data.py, і пише в --out:
+- stars.bin — зорі до 8m: заголовок (кількість), далі масиви float32 ra, dec, pmra, pmdec, mag
+  і int32 hip, hr (little-endian);
+- names.json — назви й позначення зір до LABEL_MAG (лише їх підписують на кадрі);
+- constellations.json — відрізки ліній сузір'їв (індекси в stars.bin);
+- tetra3.db — менша база шаблонів, ніж для сервера: поле 10–90°, зорі до 6m (~23 МБ, gzip ~16 МБ
+  проти 82/60 МБ). Перевірено check_accuracy.py: усі 16 випадків у межах порогів.
+  Поле вже за 10° (сильний зум) з нею не розв'язується;
+- SOURCES.txt і LICENSE-d3-celestial.txt — звідки дані й ліцензії.
+
+    python scripts/prepare_web_data.py --catalog ./catalog --out frontend/static-public/data
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import shutil
+import struct
+import time
+from pathlib import Path
+
+import numpy as np
+
+LABEL_MAG = 6.5
+T3_MIN_FOV, T3_MAX_FOV, T3_MAG = 10.0, 90.0, 6.0
+
+
+def write_stars(z, out: Path) -> int:
+    n = int(z["ra"].size)
+    with open(out / "stars.bin", "wb") as f:
+        f.write(struct.pack("<I", n))
+        for k in ("ra", "dec", "pmra", "pmdec", "mag"):
+            f.write(np.asarray(z[k], dtype="<f4").tobytes())
+        for k in ("hip", "hr"):
+            f.write(np.asarray(z[k], dtype="<i4").tobytes())
+    names = {}
+    for i in np.nonzero(z["mag"] <= LABEL_MAG)[0]:
+        row = [str(z[k][i]) for k in ("proper", "bayer", "flam", "con")]
+        if any(row):
+            names[int(i)] = row
+    (out / "names.json").write_text(json.dumps(names, ensure_ascii=False, separators=(",", ":")),
+                                    encoding="utf-8")
+    return n
+
+
+def write_lines(z, out: Path) -> int:
+    data = {"con": z["con"].tolist(), "a": z["a"].tolist(), "b": z["b"].tolist()}
+    (out / "constellations.json").write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+    return len(data["con"])
+
+
+def build_tetra3_db(out: Path) -> None:
+    import tetra3rs
+
+    db = tetra3rs.SolverDatabase.generate_from_gaia(
+        max_fov_deg=T3_MAX_FOV, min_fov_deg=T3_MIN_FOV, star_max_magnitude=T3_MAG
+    )
+    db.save_to_file(str(out / "tetra3.db"))
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--catalog", type=Path, required=True, help="тека з stars.npz і constellations.npz")
+    ap.add_argument("--out", type=Path, default=Path("frontend/static-public/data"))
+    args = ap.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+
+    with np.load(args.catalog / "stars.npz") as z:
+        n = write_stars(z, args.out)
+    with np.load(args.catalog / "constellations.npz") as z:
+        n_seg = write_lines(z, args.out)
+    print(f"stars.bin: {n} зір; constellations.json: {n_seg} відрізків")
+    for name in ("LICENSE-d3-celestial.txt",):
+        if (args.catalog / name).is_file():
+            shutil.copy(args.catalog / name, args.out / name)
+
+    t = time.time()
+    build_tetra3_db(args.out)
+    size = (args.out / "tetra3.db").stat().st_size / 1e6
+    print(f"tetra3.db: поле {T3_MIN_FOV:g}–{T3_MAX_FOV:g}°, зорі до {T3_MAG:g}m, "
+          f"{size:.1f} МБ ({time.time() - t:.1f} с)")
+
+    (args.out / "SOURCES.txt").write_text(
+        "stars.bin, names.json — HYG Database v4.1 (David Nash, astronexus), CC BY-SA 4.0\n"
+        "constellations.json — лінії сузір'їв з d3-celestial, (c) 2015 Olaf Frohn, BSD 3-Clause "
+        "(див. LICENSE-d3-celestial.txt)\n"
+        "tetra3.db — згенеровано tetra3rs з каталогу Gaia DR3 (пакет gaia-catalog)\n",
+        encoding="utf-8",
+    )
+
+
+if __name__ == "__main__":
+    main()
