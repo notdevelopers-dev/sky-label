@@ -179,8 +179,8 @@ def main() -> None:
         "constellations.npz — лінії сузір'їв з d3-celestial, (c) 2015 Olaf Frohn, BSD 3-Clause "
         "(див. LICENSE-d3-celestial.txt)\n"
         f"  {LINES_URL}\n"
-        "tetra3.db — згенеровано tetra3rs з каталогів Gaia DR3 (ESA/Gaia/DPAC, CC BY-SA 3.0 IGO) і "
-        "Hipparcos 2 (ESA), пакет gaia-catalog\n"
+        "tetra3.db — згенеровано tetra3rs з каталогів Gaia DR3 (Credit: ESA, Gaia DPAC) і "
+        "Hipparcos 2 (Credit: ESA), пакет gaia-catalog; CC BY-NC 3.0 IGO, комерційне використання — з дозволу ESA\n"
         "Повні тексти й подяка ESA — frontend/licenses/data.txt (на сторінці — /static/licenses.txt)\n",
         encoding="utf-8",
     )

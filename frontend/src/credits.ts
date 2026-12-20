@@ -7,7 +7,7 @@ import { $, h } from "./util";
 
 const link = (href: string, text: string) => h("a", { href, target: "_blank", rel: "noopener noreferrer" }, text);
 const CC_BY_SA_4 = () => link("https://creativecommons.org/licenses/by-sa/4.0/deed.uk", "CC BY-SA 4.0");
-const CC_BY_SA_3_IGO = () => link("https://creativecommons.org/licenses/by-sa/3.0/igo/deed.uk", "CC BY-SA 3.0 IGO");
+const CC_BY_NC_3_IGO = () => link("https://creativecommons.org/licenses/by-nc/3.0/igo/deed.uk", "CC BY-NC 3.0 IGO");
 
 /** Додає розділ у кінець довідки (перед кнопкою «Зрозуміло»). */
 export function addCredits(): void {
@@ -17,7 +17,7 @@ export function addCredits(): void {
       h("li", {}, "Каталог зір і власні назви — ", link("https://github.com/astronexus/HYG-Database", "HYG Database v4.1"),
         ", © David Nash (astronexus), ", CC_BY_SA_4(), ". Змінено: лише зорі до 8-ї величини, власний формат файлів."),
       h("li", {}, "База розпізнавання tetra3 — з каталогів ", link("https://www.cosmos.esa.int/web/gaia/dr3", "Gaia DR3"),
-        " (ESA/Gaia/DPAC, ", CC_BY_SA_3_IGO(), ") і Hipparcos 2 (ESA). ",
+        " (Credit: ESA, Gaia DPAC) і Hipparcos 2 (Credit: ESA), ", CC_BY_NC_3_IGO(), ". ",
         "Ця робота використовує дані місії Gaia Європейського космічного агентства (ESA), оброблені консорціумом Gaia DPAC; ",
         "DPAC фінансують національні установи, передусім учасники Багатосторонньої угоди Gaia."),
       h("li", {}, "Лінії сузір'їв — ", link("https://github.com/ofrohn/d3-celestial", "d3-celestial"),
@@ -31,8 +31,8 @@ export function addCredits(): void {
         : h("li", {}, "Ефемерида JPL DE421 (NASA/JPL) через skyfield-data (MIT); розв'язувачі tetra3rs (MIT) і astrometry.net."),
     ),
     h("p.credits-note", {},
-      "Файли даних цього сайту поширюються на тих самих умовах: каталог — ", CC_BY_SA_4(), ", база tetra3 — ", CC_BY_SA_3_IGO(),
-      ". Код SkyLabel — MIT. Автори даних і бібліотек не пов'язані з SkyLabel і не схвалювали його. ",
+      "Файли даних цього сайту поширюються на умовах їхніх джерел: каталог — ", CC_BY_SA_4(), ", база tetra3 — ", CC_BY_NC_3_IGO(),
+      " (лише некомерційне використання; на комерційне потрібен дозвіл ESA). Код SkyLabel — MIT. Автори даних і бібліотек не пов'язані з SkyLabel і не схвалювали його. ",
       link(import.meta.env.BASE_URL + "licenses.txt", "Повні тексти ліцензій"), "."),
   );
 }
