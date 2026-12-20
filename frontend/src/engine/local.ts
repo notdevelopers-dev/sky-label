@@ -165,65 +165,85 @@ const isQuota = (e: unknown) => (e as DOMException | null)?.name === "QuotaExcee
  * кадру: задача лишається в черзі, а сторінка показує причину. */
 class EngineUnavailable extends ApiError {}
 
-let worker: Worker | null = null;
-let seq = 0;
-const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
-let idleTimer: ReturnType<typeof setTimeout> | undefined;
+/**
+ * Один Web Worker з рушієм. Їх два: `engine` обробляє кадри (тримає каталог і базу tetra3), `observer`
+ * лише перераховує час і місце. Так перерахунок не чекає за довгою обробкою, а таймаут чи збій одного
+ * не зупиняє роботу іншого (раніше таймаут перерахунку закривав спільний обробник посеред чужого кадру).
+ */
+class EngineWorker {
+  private worker: Worker | null = null;
+  private seq = 0;
+  private readonly pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>();
+  private idleTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** Закрити обробник: уся його пам'ять (база tetra3, каталог, буфери кадру) повертається системі. */
-function stopWorker(reason: string, error: ApiError = new ApiError(reason)) {
-  clearTimeout(idleTimer);
-  for (const p of pending.values()) p.reject(error);
-  pending.clear();
-  worker?.terminate();
-  worker = null;
-  ready = null;
-}
+  /** onStop — що скинути, коли обробник закрито; busy — чи не закривати його за бездіяльністю. */
+  constructor(private readonly onStop: () => void = () => {}, private readonly busy: () => boolean = () => false) {}
 
-/** Після IDLE_RELEASE_MS без роботи обробник закривається; наступний кадр підніме його знову (дані — з кешу). */
-function armIdle() {
-  clearTimeout(idleTimer);
-  idleTimer = setTimeout(() => {
-    if (!pending.size && !running) stopWorker("Обробник закрито");
-  }, IDLE_RELEASE_MS);
-}
+  /** Закрити обробник: уся його пам'ять (база tetra3, каталог, буфери кадру) повертається системі. */
+  stop(reason: string, error: ApiError = new ApiError(reason)) {
+    clearTimeout(this.idleTimer);
+    const waiting = [...this.pending.values()];
+    this.pending.clear();
+    this.worker?.terminate();
+    this.worker = null;
+    this.onStop();
+    for (const p of waiting) p.reject(error);
+  }
 
-function call<T>(msg: Omit<Request, "seq">, transfer: Transferable[] = [], timeoutS = 0): Promise<T> {
-  clearTimeout(idleTimer);
-  if (!worker) {
-    worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
+  /** Після IDLE_RELEASE_MS без роботи обробник закривається; наступний запит підніме його знову (дані — з кешу). */
+  private armIdle() {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => {
+      if (!this.pending.size && !this.busy()) this.stop("Обробник закрито");
+    }, IDLE_RELEASE_MS);
+  }
+
+  private spawn(): Worker {
+    const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
     let alive = false;
     worker.onmessage = (ev: MessageEvent<Reply>) => {
       alive = true;
-      const p = pending.get(ev.data.seq);
-      pending.delete(ev.data.seq);
-      if (!pending.size) armIdle();
+      const p = this.pending.get(ev.data.seq);
+      this.pending.delete(ev.data.seq);
+      if (!this.pending.size) this.armIdle();
       if (p) {
         if (ev.data.ok) p.resolve(ev.data.value);
         else p.reject(new ApiError(ev.data.error));
       }
-      if (!ev.data.ok && ev.data.fatal) stopWorker("Обробник перезапущено після збою");
+      if (!ev.data.ok && ev.data.fatal) this.stop("Обробник перезапущено після збою");
     };
     // Збій самого Worker (напр. забракло пам'яті): відхилити все, що чекає, і почати з нуля
     // Збій до першої відповіді — скрипт обробника не завантажився. Найчастіше сайт оновили, а ця вкладка
     // ще зі старою версією: файлу зі старим хешем у назві вже немає.
     worker.onerror = (ev) => {
-      if (alive) stopWorker(ev.message || "Обробник кадрів аварійно завершився (можливо, забракло пам'яті)");
-      else stopWorker("", new EngineUnavailable(OUTDATED));
+      if (alive) this.stop(ev.message || "Обробник кадрів аварійно завершився (можливо, забракло пам'яті)");
+      else this.stop("", new EngineUnavailable(OUTDATED));
     };
+    return worker;
   }
-  const s = ++seq;
-  return new Promise<T>((resolve, reject) => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    if (timeoutS)
-      timer = setTimeout(() => stopWorker(`Обробка тривала довше ${timeoutS} с і була зупинена`), timeoutS * 1000);
-    pending.set(s, {
-      resolve: (v) => (clearTimeout(timer), resolve(v as T)),
-      reject: (e) => (clearTimeout(timer), reject(e)),
+
+  /** timeoutS — скільки чекати відповіді; тоді обробник закривається (зупинити розрахунок у Worker інакше не можна). */
+  call<T>(msg: Omit<Request, "seq">, transfer: Transferable[] = [], timeoutS = 0, what = "Обробка"): Promise<T> {
+    clearTimeout(this.idleTimer);
+    this.worker ??= this.spawn();
+    const s = ++this.seq;
+    return new Promise<T>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      if (timeoutS)
+        timer = setTimeout(() => this.stop(`${what} тривала довше ${timeoutS} с і була зупинена`), timeoutS * 1000);
+      this.pending.set(s, {
+        resolve: (v) => (clearTimeout(timer), resolve(v as T)),
+        reject: (e) => (clearTimeout(timer), reject(e)),
+      });
+      this.worker!.postMessage({ ...msg, seq: s }, transfer);
     });
-    worker!.postMessage({ ...msg, seq: s }, transfer);
-  });
+  }
 }
+
+/** Обробка кадрів (по одному): після закриття рушій треба ініціалізувати наново. */
+const engine = new EngineWorker(() => (ready = null), () => running);
+/** Перерахунок часу й місця: каталог і tetra3 йому не потрібні, тож він легкий і не чекає за обробкою. */
+const observer = new EngineWorker();
 
 /** Корінь сайту: дані й WASM лежать поруч із index.html. */
 const base = () => new URL(import.meta.env.BASE_URL, location.href).href;
@@ -235,7 +255,7 @@ let ready: Promise<Info> | null = null;
 /** Чому рушій зараз недоступний (показує health); null — усе гаразд або ще не пробували. */
 let engineError: string | null = null;
 function init() {
-  ready ??= call<Info>({ type: "init", base: base() } as Omit<Request, "seq">).then(
+  ready ??= engine.call<Info>({ type: "init", base: base() } as Omit<Request, "seq">).then(
     (i) => ((engineError = null), i),
     (e: Error) => {
       ready = null;
@@ -308,7 +328,7 @@ async function run(id: string) {
     const t1 = performance.now();
     const buf = await file.arrayBuffer();
     let stats: ProcessReply["stats"];
-    ({ result, thumb, display, stats } = await call<ProcessReply>({
+    ({ result, thumb, display, stats } = await engine.call<ProcessReply>({
       type: "process", buf, name: job.filename, mime: job.mime, params: job.params as Params, display: !keep || needsDisplay(job),
       maxMp: load<number | null>(MAX_MP_KEY, null),
     } as Omit<Request, "seq">, [buf], JOB_TIMEOUT_S));
@@ -359,7 +379,7 @@ async function erase(id: string) {
     for (const s of ALL_STORES) t.objectStore(s).delete(id);
     return () => undefined;
   });
-  if (currentJob === id) stopWorker("Кадр видалено");
+  if (currentJob === id) engine.stop("Кадр видалено");
   forgetUrls(id);
 }
 
@@ -412,24 +432,36 @@ const now = () => isoUtc(new Date());
 
 // ---------------------------------------------------------------- посилання на файли
 
-const urls = new Map<string, string>();
+// Кеші зберігають проміс, а не готову адресу: кілька одночасних запитів того самого кадру (список,
+// відкриття кадру, відповідь upload) мають отримати одну адресу. Інакше друга затирала б першу в кеші,
+// і першу вже ніхто б не звільнив — вона тримала б оригінал у пам'яті вкладки, навіть видалений зі сховища.
+type UrlCache = Map<string, Promise<string>>;
+const urls: UrlCache = new Map();
 /** Мініатюри готових кадрів: "" — її немає (кадр оброблено до їх появи чи браузер не зробив). */
-const thumbUrls = new Map<string, string>();
+const thumbUrls: UrlCache = new Map();
 const getThumb = (id: string) => one<Blob | undefined>("thumbs", "readonly", (s) => s.get(id));
 
 /** Зменшені копії для показу (кадри без збереженого оригіналу). */
-const displayUrls = new Map<string, string>();
+const displayUrls: UrlCache = new Map();
 const getDisplay = (id: string) => one<Blob | undefined>("previews", "readonly", (s) => s.get(id));
 
 /** blob-адреса з кешу або нова з Blob у сховищі ("" — немає). */
-async function blobUrl(cache: Map<string, string>, id: string, get: (id: string) => Promise<Blob | undefined>): Promise<string> {
+function blobUrl(cache: UrlCache, id: string, get: (id: string) => Promise<Blob | undefined>): Promise<string> {
   let u = cache.get(id);
-  if (u === undefined) {
-    const b = await get(id);
-    u = b ? URL.createObjectURL(b) : "";
-    cache.set(id, u);
+  if (!u) {
+    const p = get(id).then((b) => (b ? URL.createObjectURL(b) : ""));
+    // Невдале читання не кешується: наступний запит спробує ще раз
+    p.catch(() => cache.get(id) === p && cache.delete(id));
+    cache.set(id, (u = p));
   }
   return u;
+}
+
+/** Прибрати адресу з кешу й звільнити її (і ту, що ще створюється). */
+function revoke(cache: UrlCache, id: string) {
+  const u = cache.get(id);
+  cache.delete(id);
+  u?.then((x) => x && URL.revokeObjectURL(x), () => {});
 }
 
 async function withLinks(j: StoredJob, result?: Result | null): Promise<Job> {
@@ -438,9 +470,7 @@ async function withLinks(j: StoredJob, result?: Result | null): Promise<Job> {
   if (finished && !keepsOriginal(j)) {
     // Оригіналу вже немає: показуємо зменшену копію. Адресу оригіналу, якщо вкладка тримала її з часу
     // обробки, звільняємо, щоб не тримати важкий файл у пам'яті
-    const stale = urls.get(j.id);
-    if (stale) URL.revokeObjectURL(stale);
-    urls.delete(j.id);
+    revoke(urls, j.id);
     preview = await blobUrl(displayUrls, j.id, getDisplay);
   } else if (finished && needsDisplay(j)) {
     original = await blobUrl(urls, j.id, getFile);
@@ -457,11 +487,7 @@ async function withLinks(j: StoredJob, result?: Result | null): Promise<Job> {
 }
 
 function forgetUrls(id: string) {
-  for (const m of [urls, thumbUrls, displayUrls]) {
-    const u = m.get(id);
-    if (u) URL.revokeObjectURL(u);
-    m.delete(id);
-  }
+  for (const m of [urls, thumbUrls, displayUrls]) revoke(m, id);
 }
 
 // ---------------------------------------------------------------- API
@@ -615,7 +641,7 @@ export const localApi = {
     if (!Object.keys(params).length) throw new ApiError("Вкажіть час (time) або місце (lat і lon)");
     if (!old.solved) throw new ApiError("Кадр не розв'язано: висоти й планети рахувати нема від чого");
     // Перерахунку каталог і tetra3 не потрібні (усе — з результату й WCS), тож рушій не піднімається
-    const result = await call<Result>({ type: "reobserve", result: old, params } as Omit<Request, "seq">, [], OBSERVE_TIMEOUT_S);
+    const result = await observer.call<Result>({ type: "reobserve", result: old, params } as Omit<Request, "seq">, [], OBSERVE_TIMEOUT_S, "Зміна часу й місця");
     const saved = await updateJob(id, (c) => (c.status === "done" ? { ...c, params: { ...c.params, ...params } } : null), { result })
       .catch((e) => {
         throw new ApiError(isQuota(e) ? NO_SPACE : `Не вдалося зберегти результат: ${(e as Error).message}`);

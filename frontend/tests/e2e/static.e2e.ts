@@ -296,10 +296,13 @@ test("пам'ять і сховище: межа кадру, оцінки, меж
   assert.match((await jobs(p))[0].error ?? "", /вибрана межа — 5 Мп.*в довідці/);
 
   await p.evaluate(() => localStorage.removeItem("astro-max-mp"));
+  // Повідомлення про видалення видно лише ~3 с: чекати його починаємо ще до завантаження
+  const prunedToast = p.waitForSelector('.toast:has-text("Межа сховища")', { state: "attached", timeout: 120_000 });
+  // Розмір растрового кадру відомий одразу (із заголовка): екран обробки показує оцінку пам'яті.
+  // Екран обробки короткий, тож текст ловимо, щойно він з'явиться
+  const pendingMemory = p.waitForSelector(".pending-memory", { state: "attached", timeout: 60_000 }).then((e) => e!.textContent());
   await upload(p, "b.jpg");
-  // Розмір растрового кадру відомий одразу (із заголовка): екран обробки показує оцінку пам'яті
-  await p.waitForSelector(".pending-memory", { timeout: 30_000 });
-  assert.match(await p.$eval(".pending-memory", (e) => e.textContent ?? ""), /3000×4000 \(12,0 Мп\).*~600 МБ/);
+  assert.match((await pendingMemory) ?? "", /3000×4000 \(12,0 Мп\).*~600 МБ/);
   // Після b старіший a видалено межею сховища
   await waitStatuses(p, { "b.jpg": "done" });
   const [b] = await jobs(p);
@@ -308,7 +311,7 @@ test("пам'ять і сховище: межа кадру, оцінки, меж
   assert.equal(b.stats?.memory_mb, 60 + 12 * 45);
   assert.ok(b.stats!.wasm_mb > 20 && b.stats!.process_s > 0, JSON.stringify(b.stats));
   assert.ok(b.sizes!.original === 0 && b.sizes!.copies > 0 && b.sizes!.result > 0, JSON.stringify(b.sizes));
-  await p.waitForSelector('.toast:has-text("Межа сховища")');
+  await prunedToast;
 
   await upload(p, "c.jpg");
   await waitStatuses(p, { "c.jpg": "done" });
@@ -320,6 +323,86 @@ test("пам'ять і сховище: межа кадру, оцінки, меж
   await p.keyboard.press("Escape");
   await upload(p, "d.jpg");
   await waitStatuses(p, { "c.jpg": "done", "d.jpg": "done" });
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+/** Стежити за Web Worker'ами сторінки (які повідомлення кому, чи закрито) і за живими blob-адресами;
+ *  __holdProcess = true затримує кадр в обробнику, поки тест не викличе __release(). */
+function watchWorkersAndBlobs() {
+  type W = { types: string[]; terminated: boolean };
+  const w = window as unknown as {
+    __workers: W[]; __blobs: Map<string, number>; __holdProcess: boolean; __release: () => void;
+  };
+  w.__workers = [];
+  w.__blobs = new Map();
+  w.__holdProcess = false;
+  w.__release = () => {};
+  const Native = window.Worker;
+  window.Worker = class extends Native {
+    constructor(url: string | URL, opts?: WorkerOptions) {
+      super(url, opts);
+      const me: W = { types: [], terminated: false };
+      w.__workers.push(me);
+      const post = this.postMessage.bind(this) as (m: { type: string }, t?: Transferable[]) => void;
+      this.postMessage = ((m: { type: string }, t?: Transferable[]) => {
+        me.types.push(m.type);
+        if (m.type === "process" && w.__holdProcess) w.__release = () => post(m, t);
+        else post(m, t);
+      }) as Worker["postMessage"];
+      const term = this.terminate.bind(this);
+      this.terminate = () => ((me.terminated = true), term());
+    }
+  };
+  const create = URL.createObjectURL.bind(URL), revoke = URL.revokeObjectURL.bind(URL);
+  URL.createObjectURL = (o: Blob | MediaSource) => {
+    const u = create(o);
+    w.__blobs.set(u, o instanceof Blob ? o.size : -1);
+    return u;
+  };
+  URL.revokeObjectURL = (u: string) => (w.__blobs.delete(u), revoke(u));
+}
+
+test("blob-адреси: оригінал, який не зберігається, після обробки не тримається жодною адресою", async () => {
+  const { ctx, problems, page } = await context(watchWorkersAndBlobs);
+  const p = await page();
+  await upload(p, "a.jpg");
+  await waitStatuses(p, { "a.jpg": "done" });
+  await p.waitForSelector(".result", { timeout: 60_000 });
+  const size = readFileSync(PHOTO).length;
+  const live = await p.evaluate(() => [...(window as unknown as { __blobs: Map<string, number> }).__blobs.values()]);
+  assert.ok(!live.includes(size), `живі blob-адреси (байтів): ${live}; оригінал — ${size}`);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test("зміна часу й місця — в окремому обробнику: не чекає за кадром в обробці й не зупиняє його", async () => {
+  const { ctx, problems, page } = await context(watchWorkersAndBlobs);
+  const p = await page();
+  await upload(p, "a.jpg");
+  await waitStatuses(p, { "a.jpg": "done" });
+  const [a] = await jobs(p);
+  // Другий кадр «застряг» в обробці (повідомлення затримано): так виглядає довга обробка на телефоні
+  await p.evaluate(() => ((window as unknown as { __holdProcess: boolean }).__holdProcess = true));
+  await upload(p, "b.jpg");
+  await waitStatuses(p, { "a.jpg": "done", "b.jpg": "running" });
+  await p.evaluate((id) => (location.hash = `#/${id}`), a.id);
+  await p.waitForSelector(".result", { timeout: 60_000 });
+  await (await p.$$("[role=tab]"))[0].click();
+  await p.click('button:has-text("Змінити час і місце")');
+  await p.fill('.place-form input[aria-label="Широта"]', "50.1");
+  await p.click('.place-form button:has-text("Перерахувати небо")');
+  await p.waitForSelector(".place-form", { state: "detached", timeout: 30_000 });
+  type W = { types: string[]; terminated: boolean };
+  const workers = await p.evaluate(() => (window as unknown as { __workers: W[] }).__workers);
+  const proc = workers.filter((w) => w.types.includes("process")), obs = workers.filter((w) => w.types.includes("reobserve"));
+  assert.equal(proc.length, 1, JSON.stringify(workers));
+  assert.equal(obs.length, 1, JSON.stringify(workers));
+  assert.ok(!obs[0].types.includes("process") && !obs[0].types.includes("init"), "перерахунок не піднімає рушій");
+  assert.equal(proc[0].terminated, false, "обробку не зупинено");
+  assert.equal((await jobs(p)).find((j) => j.filename === "b.jpg")?.status, "running");
+  await p.evaluate(() => (window as unknown as { __release: () => void }).__release());
+  await waitStatuses(p, { "a.jpg": "done", "b.jpg": "done" });
   assert.deepEqual(problems, []);
   await ctx.close();
 });

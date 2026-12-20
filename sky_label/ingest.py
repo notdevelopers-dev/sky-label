@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -81,8 +82,10 @@ class LoadedImage:
 # ---------------------------------------------------------------- EXIF
 
 
-def _ratio(v) -> float:
-    return float(v.num) / float(v.den) if v.den else float("nan")
+def _ratio(v) -> float | None:
+    """Раціональне значення EXIF; None, якщо знаменник 0 (0/0 пишуть мануальні об'єктиви й редактори).
+    NaN далі зламав би result.json (JSON не має NaN) і пошук поля зору."""
+    return float(v.num) / float(v.den) if v.den else None
 
 
 def _tag(tags, name):
@@ -95,7 +98,8 @@ def _first_number(tags, name) -> float | None:
     if not v:
         return None
     x = v[0] if isinstance(v, (list, tuple)) else v
-    return _ratio(x) if hasattr(x, "num") else float(x)
+    f = _ratio(x) if hasattr(x, "num") else float(x)
+    return f if f is not None and math.isfinite(f) else None
 
 
 def _parse_offset(s: str) -> timezone | None:
@@ -111,7 +115,10 @@ def _gps_coord(tags, name: str) -> float | None:
     ref = _tag(tags, f"GPS {name}Ref")
     if not v or not ref or len(v) != 3:
         return None
-    deg = _ratio(v[0]) + _ratio(v[1]) / 60 + _ratio(v[2]) / 3600
+    parts = [_ratio(x) if hasattr(x, "num") else float(x) for x in v]
+    if any(p is None or not math.isfinite(p) for p in parts):
+        return None
+    deg = parts[0] + parts[1] / 60 + parts[2] / 3600
     return -deg if str(ref).strip().upper() in ("S", "W") else deg
 
 
