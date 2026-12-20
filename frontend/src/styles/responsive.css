@@ -30,4 +30,17 @@
   .compass { padding: 6px; }
   .compass svg { width: 44px; height: 44px; }
   .mag input { width: 70px; }
+  .toast { top: 66px; bottom: auto; }
+  .welcome { padding: 20px 16px; gap: 14px; }
+  .welcome .orbit { width: 72px; height: 72px; }
+  .welcome .orbit::before { inset: 26px; }
+  .welcome .orbit i:nth-child(2) { inset: 9px; }
+  .welcome .orbit i:nth-child(3) { inset: 18px; }
+  .lead { font-size: 15px; }
+  .local-note { padding: 10px 12px; gap: 10px; font-size: 13px; }
+  .features { gap: 8px; margin: 0; }
+  /* Картки в рядок: значок ліворуч від назви й тексту */
+  .feature { display: grid; grid-template-columns: 26px 1fr; column-gap: 10px; padding: 10px 12px; }
+  .feature span { grid-row: span 2; font-size: 18px; margin: 0; }
+  .feature p { margin: 2px 0 0; }
 }

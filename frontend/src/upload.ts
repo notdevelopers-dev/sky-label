@@ -8,9 +8,11 @@ import { acceptPastedPair, fillTzSelect, fmtPlace, geolocate, getHome, isoWithOf
 import { load, save } from "./storage";
 import { $, h, num } from "./util";
 
-const SUPPORTED = STATIC
-  ? "або натисніть, щоб вибрати · JPG, PNG, WebP; HEIC — у Safari"
-  : "або натисніть, щоб вибрати · JPG, PNG, HEIC, RAW/DNG";
+// На сенсорному екрані перетягувати нічого: там «торкніться й виберіть»
+const TOUCH = matchMedia("(hover: none) and (pointer: coarse)").matches;
+const DZ_TITLE = TOUCH ? "Виберіть фото неба" : "Перетягніть фото неба";
+const SUPPORTED = (TOUCH ? "з галереї чи файлів · " : "або натисніть, щоб вибрати · ") +
+  (STATIC ? "JPG, PNG, WebP; HEIC — у Safari" : "JPG, PNG, HEIC, RAW/DNG");
 
 let onUploaded: (job: Job) => void = () => {};
 let health: () => Health | null = () => null;
@@ -92,7 +94,7 @@ export const pickAndUpload = () => $<HTMLInputElement>("#rail-file").click();
 
 function setFile(f: File | null) {
   $("#dropzone").classList.toggle("has-file", !!f);
-  $("#dz-title").textContent = f ? f.name : "Перетягніть фото неба";
+  $("#dz-title").textContent = f ? f.name : DZ_TITLE;
   $("#dz-sub").textContent = f ? `${num(f.size / 1048576, 1)} МБ · натисніть, щоб замінити` : SUPPORTED;
   $<HTMLButtonElement>("#btn-send").disabled = !f;
   $("#up-error").textContent = "";
@@ -185,6 +187,8 @@ function bindDrop() {
 
 export function initUpload(opts: { onUploaded: (job: Job) => void; health: () => Health | null }) {
   ({ onUploaded, health } = opts);
+  $("#dz-title").textContent = DZ_TITLE;
+  $("#dz-sub").textContent = SUPPORTED;
   const fileInput = $<HTMLInputElement>("#file");
   fileInput.addEventListener("change", () => setFile(fileInput.files?.[0] ?? null));
   form().addEventListener("submit", submitForm);

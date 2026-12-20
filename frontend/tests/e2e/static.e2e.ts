@@ -156,6 +156,26 @@ test("дані й ліцензії: розділ у довідці зі стар
   await ctx.close();
 });
 
+test("телефон: вітання не обрізане зверху, кнопки шапки праворуч, у довідці без клавіш", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 360, height: 640 }, isMobile: true, hasTouch: true });
+  const p = await ctx.newPage();
+  await p.goto(url);
+  await p.waitForSelector(".welcome h1");
+  // Вміст вищий за екран: заголовок і кнопка мають бути на початку прокрутки, а не за верхнім краєм
+  const top = await p.$eval(".welcome", (w) => [w.scrollTop, w.getBoundingClientRect().top,
+    w.querySelector("h1")!.getBoundingClientRect().top, w.scrollHeight > w.clientHeight]);
+  assert.equal(top[0], 0);
+  assert.ok(top[3], "вміст вищий за екран (інакше тест нічого не перевіряє)");
+  assert.ok(top[2] >= top[1], `заголовок не над краєм прокрутки: ${top}`);
+  const right = await p.$eval(".topbar-actions", (a) => a.getBoundingClientRect().right);
+  assert.ok(right > 360 - 24, `кнопки шапки праворуч: ${right}`);
+  assert.equal(await p.textContent("#dz-title"), "Виберіть фото неба");
+  await p.click("#btn-help");
+  assert.equal(await p.isVisible("#help dl.keys"), false, "клавіші на сенсорному екрані сховано");
+  assert.ok(await p.isVisible("#help #credits"));
+  await ctx.close();
+});
+
 test("«Зберігати оригінали»: вибір запам'ятовується, оригінал лишається й доступний для завантаження", async () => {
   const { ctx, problems, page } = await context();
   const p = await page();

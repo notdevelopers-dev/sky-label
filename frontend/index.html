@@ -30,8 +30,8 @@
         <button id="btn-night" class="icon-btn" title="Нічний режим (N): червоне світло не збиває темнову адаптацію очей" aria-pressed="false">
           <svg aria-hidden="true"><use href="#i-eye" /></svg>
         </button>
-        <button id="btn-help" class="icon-btn" title="Довідка: клавіші, дані й ліцензії (?)">
-          <svg aria-hidden="true"><use href="#i-key" /></svg>
+        <button id="btn-help" class="icon-btn" title="Довідка (?): клавіші, дані й ліцензії" aria-label="Довідка">
+          <svg aria-hidden="true"><use href="#i-help" /></svg>
         </button>
       </div>
     </header>
@@ -95,8 +95,8 @@
     </div>
 
     <dialog id="help" class="help">
-      <h2>Клавіші</h2>
-      <dl>
+      <h2 class="keys">Клавіші</h2>
+      <dl class="keys">
         <dt>+ / −</dt><dd>наблизити / віддалити</dd>
         <dt>0</dt><dd>показати весь кадр</dd>
         <dt>S</dt><dd>зорі</dd>
@@ -121,7 +121,7 @@
       <symbol id="i-telescope" viewBox="0 0 24 24"><path d="M3 14l14-7 2 4-14 7zM10 15l-3 6m6-7l3 7M17 7l2-1 2 4-2 1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
       <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0119 9.5C19 14.8 12 21 12 21z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="9.5" r="2.5" fill="currentColor"/></symbol>
       <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="12" cy="12" r="3" fill="currentColor"/></symbol>
-      <symbol id="i-key" viewBox="0 0 24 24"><rect x="2.5" y="6" width="19" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M6 10h1m3 0h1m3 0h1m3 0h1M7 14h10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+      <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M9.6 9.4a2.5 2.5 0 1 1 3.6 2.3c-.8.4-1.2 1-1.2 1.8v.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><circle cx="12" cy="17" r="1.1" fill="currentColor"/></symbol>
       <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3m-8 0l1 13h8l1-13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></symbol>
       <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v12m0 0l-5-5m5 5l5-5M4 20h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></symbol>
       <symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>

@@ -28,9 +28,16 @@
 .credits-note { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .credits-link { font-size: 12px; }
 
-::-webkit-scrollbar { width: 8px; height: 8px; }
-::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 8px; }
-::-webkit-scrollbar-track { background: transparent; }
+@media (hover: hover) and (pointer: fine) {
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 8px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+}
+/* Клавіші в довідці — лише там, де є клавіатура й миша */
+@media (hover: none) and (pointer: coarse) {
+  .help .keys { display: none; }
+  .help dl.keys + h2 { margin-top: 0; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

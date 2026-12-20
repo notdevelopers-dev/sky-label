@@ -30,7 +30,7 @@
 .pill.bad { color: var(--bad); }
 .pill.bad i { background: var(--bad); }
 .pill.off { opacity: 0.6; }
-.topbar-actions { display: flex; gap: 6px; }
+.topbar-actions { display: flex; gap: 6px; margin-left: auto; }
 
 .icon-btn {
   display: inline-grid; place-items: center;
