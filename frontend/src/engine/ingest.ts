@@ -28,6 +28,25 @@ export interface LoadedImage {
   height: number;
   kind: "raster";
   meta: ImageMeta;
+  /** Мініатюра для списку кадрів (JPEG, до THUMB_PX), якщо середовище вміє її зробити. */
+  thumb?: Blob | null;
+}
+
+/** Більша сторона мініатюри — як THUMB_PX у pipeline.py. */
+const THUMB_PX = 320;
+
+async function makeThumb(bmp: ImageBitmap): Promise<Blob | null> {
+  try {
+    const k = Math.min(1, THUMB_PX / Math.max(bmp.width, bmp.height));
+    const c = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k)));
+    const ctx = c.getContext("2d");
+    if (!ctx) return null;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(bmp, 0, 0, c.width, c.height);
+    return await c.convertToBlob({ type: "image/jpeg", quality: 0.8 });
+  } catch {
+    return null; // без мініатюри список покаже сам файл
+  }
 }
 
 const RAW_EXTENSIONS = new Set([
@@ -122,7 +141,7 @@ export async function loadImage(buf: ArrayBuffer, name: string, type: string): P
   }
   const { width, height } = bmp;
   try {
-    checkPixels(width, height); // для форматів, чий заголовок не розбирається (HEIC, AVIF…)
+    checkPixels(width, height); // для форматів, чий заголовок не розбирається (TIFF, ICO…), і про всяк випадок
   } catch (e) {
     bmp.close();
     throw e;
@@ -131,8 +150,9 @@ export async function loadImage(buf: ArrayBuffer, name: string, type: string): P
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) throw new Error("Немає 2D-контексту для читання пікселів");
   ctx.drawImage(bmp, 0, 0);
+  const thumb = await makeThumb(bmp);
   bmp.close();
   const rgba = ctx.getImageData(0, 0, width, height).data;
   canvas.width = canvas.height = 0; // звільнити буфер полотна, не чекаючи збирача сміття
-  return { gray: null, rgba, width, height, kind: "raster", meta };
+  return { gray: null, rgba, width, height, kind: "raster", meta, thumb };
 }

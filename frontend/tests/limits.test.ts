@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { checkPixels, imageSize, maxMegapixels } from "../src/engine/limits";
 
@@ -78,4 +79,32 @@ test("межа мегапікселів за пам'яттю пристрою", 
     assert.doesNotThrow(() => checkPixels(8064, 6048));
     assert.throws(() => checkPixels(12000, 9000), /108 Мп.*межа для пристрою — 50 Мп/);
   });
+});
+
+test("GIF, BMP, AVIF, HEIC: розмір із заголовка (файли з make_fixtures.py)", () => {
+  const size = (ext: string) => {
+    const f = readFileSync(new URL(`fixtures/size_64x48.${ext}`, import.meta.url));
+    return imageSize(f.buffer.slice(f.byteOffset, f.byteOffset + f.byteLength));
+  };
+  for (const ext of ["gif", "bmp", "avif"]) assert.deepEqual(size(ext), { width: 64, height: 48 }, ext);
+  // HEIC кодується плитками: ispe може бути більшим за видимий кадр (обрізку задає clap). Для перевірки
+  // пам'яті це безпечна оцінка зверху
+  const heic = size("heic")!;
+  assert.equal(heic.width, 64);
+  assert.ok(heic.height >= 48 && heic.height <= 64);
+});
+
+test("BMP: старий заголовок (12 байтів) і рядки згори вниз (від'ємна висота)", () => {
+  const core = new DataView(new ArrayBuffer(40));
+  core.setUint16(0, 0x424d);
+  core.setUint32(14, 12, true);
+  core.setUint16(18, 300, true);
+  core.setUint16(20, 200, true);
+  assert.deepEqual(imageSize(core.buffer), { width: 300, height: 200 });
+  const v5 = new DataView(new ArrayBuffer(60));
+  v5.setUint16(0, 0x424d);
+  v5.setUint32(14, 124, true);
+  v5.setInt32(18, 9000, true);
+  v5.setInt32(22, -8000, true);
+  assert.deepEqual(imageSize(v5.buffer), { width: 9000, height: 8000 });
 });

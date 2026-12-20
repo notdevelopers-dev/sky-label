@@ -92,6 +92,10 @@ test("фото обробляється в браузері: результат,
   assert.equal(await p.$("#boot-fail"), null, "запасне повідомлення прибрано");
   await upload(p, "sky.jpg");
   await p.waitForSelector(".result", { timeout: 120_000 });
+  // Мініатюра в списку — маленька, а не весь 12-Мп кадр
+  await p.waitForFunction(() => (document.querySelector(".rail-job.done img") as HTMLImageElement | null)?.naturalWidth);
+  const thumb = await p.$eval(".rail-job.done img", (i) => [(i as HTMLImageElement).naturalWidth, (i as HTMLImageElement).naturalHeight]);
+  assert.ok(Math.max(...thumb) === 320, `мініатюра ${thumb}`);
   for (const tab of await p.$$("[role=tab]")) await tab.click();
   const [dl] = await Promise.all([p.waitForEvent("download"), p.click('button:has-text("Результат (JSON)")')]);
   const result = JSON.parse(readFileSync((await dl.path())!, "utf8"));
@@ -183,7 +187,7 @@ test("кадр, на якому сторінка двічі впала, не б�
   const [job] = await jobs(a);
   assert.equal(job.attempts, 1);
   // Вкладка «впала» вдруге посеред обробки: лишилося running, спроб — 2
-  await patchJob(a, job.id, { status: "running", attempts: 2, result: undefined });
+  await patchJob(a, job.id, { status: "running", attempts: 2 });
   await a.close();
   const b = await page();
   await b.waitForFunction(() => document.querySelector(".rail-job.failed"), null, { timeout: 15_000 });
@@ -195,6 +199,58 @@ test("кадр, на якому сторінка двічі впала, не б�
   await b.reload();
   await b.waitForSelector("#health .pill");
   await b.waitForFunction(() => document.querySelector(".rail-job.done"), null, { timeout: 120_000 });
+  await ctx.close();
+});
+
+test("сховище старої версії (результат у записі задачі) переноситься: кадр відкривається з результатом", async () => {
+  const { ctx, problems, page } = await context();
+  const a = await page();
+  await upload(a, "old.jpg");
+  await a.waitForSelector(".result", { timeout: 120_000 });
+  await a.close();
+  // Переробити базу на схему v1: jobs з result усередині й files, без results
+  const p = await ctx.newPage();
+  await p.goto(url + "data/manifest.json");
+  const id = await p.evaluate(() => new Promise<string>((res, rej) => {
+    const r2 = indexedDB.open("skylabel");
+    r2.onerror = () => rej(r2.error);
+    r2.onsuccess = () => {
+      const d2 = r2.result;
+      const t = d2.transaction(["jobs", "files", "results"]);
+      const gj = t.objectStore("jobs").getAll(), gf = t.objectStore("files").getAll(), gr = t.objectStore("results").getAll();
+      t.oncomplete = () => {
+        d2.close();
+        const job = { ...gj.result[0], result: gr.result[0] };
+        const del = indexedDB.deleteDatabase("skylabel");
+        del.onsuccess = () => {
+          const r1 = indexedDB.open("skylabel", 1);
+          r1.onupgradeneeded = () => {
+            r1.result.createObjectStore("jobs", { keyPath: "id" });
+            r1.result.createObjectStore("files");
+          };
+          r1.onsuccess = () => {
+            const t1 = r1.result.transaction(["jobs", "files"], "readwrite");
+            t1.objectStore("jobs").put(job);
+            t1.objectStore("files").put(gf.result[0], job.id);
+            t1.oncomplete = () => { r1.result.close(); res(job.id); };
+          };
+        };
+      };
+    };
+  }));
+  await p.goto(url + "#/" + id);
+  await p.waitForSelector("#health .pill");
+  await p.waitForSelector(".result", { timeout: 30_000 });
+  const stored = await p.evaluate((id) => new Promise<[number, boolean, boolean]>((res) => {
+    const r = indexedDB.open("skylabel");
+    r.onsuccess = () => {
+      const t = r.result.transaction(["jobs", "results"]);
+      const j = t.objectStore("jobs").get(id), rr = t.objectStore("results").get(id);
+      t.oncomplete = () => res([r.result.version, "result" in j.result, rr.result?.solved === true]);
+    };
+  }), id);
+  assert.deepEqual(stored, [2, false, true]);
+  assert.deepEqual(problems, []);
   await ctx.close();
 });
 

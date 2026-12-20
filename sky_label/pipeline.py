@@ -93,7 +93,11 @@ def _timed(timings: dict[str, float], key: str):
     timings[key] = time.perf_counter() - t0
 
 
-def process(image_path: Path, preview_path: Path, cfg: Config, ov: Overrides | None = None) -> dict:
+THUMB_PX = 320  # більша сторона мініатюри (вдвічі більша за найбільший показ — для екранів 2×)
+
+
+def process(image_path: Path, preview_path: Path, cfg: Config, ov: Overrides | None = None,
+            thumb_path: Path | None = None) -> dict:
     ov = ov or Overrides()
     timings: dict[str, float] = {}
 
@@ -101,8 +105,14 @@ def process(image_path: Path, preview_path: Path, cfg: Config, ov: Overrides | N
         im = load_image(image_path, cfg.max_megapixels)
         # Через тимчасовий файл: сервер віддає прев'ю ще під час обробки, і браузер не має отримати недописаний JPEG
         tmp = preview_path.with_name(preview_path.name + ".tmp")
-        Image.fromarray(im.preview).save(tmp, "JPEG", quality=90)
+        pv = Image.fromarray(im.preview)
+        pv.save(tmp, "JPEG", quality=90)
         os.replace(tmp, preview_path)
+        if thumb_path is not None:
+            # Мініатюра для списку кадрів: інакше сторінка тягне повне прев'ю на кожен рядок
+            pv.thumbnail((THUMB_PX, THUMB_PX))
+            pv.save(tmp, "JPEG", quality=80)
+            os.replace(tmp, thumb_path)
     observation = _observation(ov, im.meta, cfg)
     with _timed(timings, "detect_s"):
         dets = detect(im.gray, rgb=im.preview if im.kind == "raster" else None)

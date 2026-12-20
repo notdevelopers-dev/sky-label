@@ -89,9 +89,15 @@ export class PointGrid {
   }
   /** Найближча точка не далі за maxR: [індекс, відстань] або [-1, Infinity]. */
   nearest(x: number, y: number, maxR: number): [number, number] {
+    const [i, d2] = this.nearest2(x, y, maxR * maxR);
+    return [i, Math.sqrt(d2)];
+  }
+
+  /** Те саме з квадратами відстаней, без sqrt: [індекс, d²] або [-1, Infinity]. */
+  nearest2(x: number, y: number, maxD2: number): [number, number] {
     let best = -1;
-    let bestD2 = maxR * maxR;
-    const r = Math.ceil(maxR / this.cell);
+    let bestD2 = maxD2;
+    const r = Math.ceil(Math.sqrt(maxD2) / this.cell);
     const cx = Math.floor(x / this.cell);
     const cy = Math.floor(y / this.cell);
     for (let dy = -r; dy <= r; dy++)
@@ -106,6 +112,6 @@ export class PointGrid {
           }
         }
       }
-    return best < 0 ? [-1, Infinity] : [best, Math.sqrt(bestD2)];
+    return best < 0 ? [-1, Infinity] : [best, bestD2];
   }
 }

@@ -136,6 +136,7 @@ python scripts/prepare_web_data.py --catalog ./catalog            # дані д�
 | `GET /api/jobs` | список задач, нові першими |
 | `GET /api/jobs/{id}` | статус (`queued` → `running` → `done` / `failed`) і, коли готово, `result` |
 | `GET /api/jobs/{id}/preview` | JPEG-прев'ю в тих самих піксельних координатах, що й результат |
+| `GET /api/jobs/{id}/thumb` | мініатюра для списку кадрів (JPEG, до 320 px) |
 | `GET /api/jobs/{id}/original` | завантажений оригінал |
 | `DELETE /api/jobs/{id}` | видалити задачу (крім тієї, що саме обробляється) |
 | `POST /api/jobs/{id}/observation` | новий час і/або місце для готового кадру (JSON `{"time", "lat", "lon", "elevation_m"}`): висоти, планети, Місяць і горизонт перераховуються за ~0,2 с без повторного розпізнавання |

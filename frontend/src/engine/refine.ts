@@ -36,11 +36,11 @@ function match(cx: number[], cy: number[], dx: number[], dy: number[], radius: n
   const cat = new PointGrid(cx, cy, Math.max(radius, 4));
   const ci: number[] = [], dj: number[] = [];
   for (let i = 0; i < cx.length; i++) {
-    const [j, d] = dets.nearest(cx[i], cy[i], radius);
+    const [j, d2] = dets.nearest2(cx[i], cy[i], radius * radius);
     if (j < 0) continue;
-    // Чи немає іншої зорі каталогу, ближчої до цієї точки. Допуск — бо d уже пройшла
-    // через sqrt і, піднесена знову до квадрата, буває трохи меншою: тоді зоря «не бачить» сама себе
-    const [back] = cat.nearest(dx[j], dy[j], d * (1 + 1e-9) + 1e-9);
+    // Чи немає іншої зорі каталогу, ближчої до цієї точки. Квадрати відстаней порівнюються точно:
+    // для пари (i, j) зворотний пошук рахує той самий d², тож зоря завжди «бачить» сама себе
+    const [back] = cat.nearest2(dx[j], dy[j], d2);
     if (back === i) {
       ci.push(i);
       dj.push(j);

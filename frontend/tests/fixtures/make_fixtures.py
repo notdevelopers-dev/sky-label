@@ -130,9 +130,21 @@ def exif_fixtures() -> dict:
     return expected
 
 
+def size_fixtures() -> None:
+    """Невеликі файли інших форматів для limits.imageSize: розмір має читатися із заголовка."""
+    import pillow_heif
+
+    im = Image.new("RGB", (64, 48), (10, 10, 20))
+    im.save(HERE / "size_64x48.gif")
+    im.save(HERE / "size_64x48.bmp")
+    im.save(HERE / "size_64x48.avif", quality=30)
+    pillow_heif.from_pillow(im).save(HERE / "size_64x48.heic", quality=30)
+
+
 def main() -> None:
     (HERE / "sky.json").write_text(json.dumps(sky_reference(), separators=(",", ":")), encoding="utf-8")
     (HERE / "exif.json").write_text(json.dumps(exif_fixtures(), indent=1, ensure_ascii=False), encoding="utf-8")
+    size_fixtures()
     for p in sorted(HERE.iterdir()):
         if p.suffix in (".json", ".jpg"):
             print(f"{p.name}: {p.stat().st_size} Б")

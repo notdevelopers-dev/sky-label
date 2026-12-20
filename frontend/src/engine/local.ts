@@ -1,21 +1,22 @@
 // Статична версія: той самий інтерфейс, що й HTTP API сервера (api.ts), але все в браузері.
 // Кадри й результати — в IndexedDB, обробка — у Web Worker (worker.ts), по одному кадру за раз.
 
-import type { Health, Job, ObservationUpdate, Result } from "../api";
+import type { Backend, Health, Job, ObservationUpdate, Result } from "../api";
 import { ApiError } from "../errors";
 import { IDLE_RELEASE_MS, JOB_TIMEOUT_S, MAX_FILE_MB, OBSERVE_TIMEOUT_S } from "./limits";
 import { DEFAULT_LOCATION, isoUtc, type Params } from "./common";
 import { parseParams } from "./params";
 import { newId } from "./support";
-import type { Reply, Request } from "./worker";
+import type { ProcessReply, Reply, Request } from "./worker";
 
 const VERSION = "static";
 const DB_NAME = "skylabel";
 
 // ---------------------------------------------------------------- IndexedDB
 
-/** attempts — скільки разів кадр брали в обробку (див. MAX_ATTEMPTS). */
-type StoredJob = Omit<Job, "links"> & { mime: string; attempts?: number };
+/** attempts — скільки разів кадр брали в обробку (див. MAX_ATTEMPTS). Результат лежить окремо
+ *  (сховище results): список кадрів опитується часто, і клонувати всі результати щоразу не треба. */
+type StoredJob = Omit<Job, "links" | "result"> & { mime: string; attempts?: number };
 
 /** Кадр, на якому обробка двічі обірвалася разом із вкладкою, більше не береться: інакше вкладка, якій
  * не вистачає на нього пам'яті, падала б при кожному відкритті сторінки. */
@@ -27,12 +28,39 @@ const NO_SPACE = "У сховищі браузера забракло місця
 let dbPromise: Promise<IDBDatabase> | null = null;
 function db(): Promise<IDBDatabase> {
   dbPromise ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      req.result.createObjectStore("jobs", { keyPath: "id" });
-      req.result.createObjectStore("files");
+    const req = indexedDB.open(DB_NAME, 2);
+    req.onupgradeneeded = (ev) => {
+      const d = req.result;
+      if (ev.oldVersion < 1) {
+        d.createObjectStore("jobs", { keyPath: "id" });
+        d.createObjectStore("files");
+      }
+      if (ev.oldVersion < 2) {
+        // v2: результати — окремим сховищем (переносимо їх із записів задач), мініатюри — теж
+        d.createObjectStore("thumbs");
+        const results = d.createObjectStore("results");
+        const jobs = req.transaction!.objectStore("jobs");
+        jobs.openCursor().onsuccess = (e) => {
+          const cur = (e.target as IDBRequest<IDBCursorWithValue | null>).result;
+          if (!cur) return;
+          const { result, ...job } = cur.value as StoredJob & { result?: Result | null };
+          if (result) results.put(result, job.id);
+          if ("result" in cur.value) cur.update(job);
+          cur.continue();
+        };
+      }
     };
-    req.onsuccess = () => resolve(req.result);
+    // Іншу вкладку зі старою версією сторінки просимо закрити базу, щоб оновлення не зависло
+    req.onblocked = () => console.warn("Оновлення сховища чекає, поки закриються інші вкладки SkyLabel");
+    req.onsuccess = () => {
+      const d = req.result;
+      // Нова версія сторінки в іншій вкладці оновлює базу: звільнити її, наступний запит відкриє наново
+      d.onversionchange = () => {
+        d.close();
+        dbPromise = null;
+      };
+      resolve(d);
+    };
     req.onerror = () => reject(new ApiError("Сховище браузера (IndexedDB) недоступне"));
   });
   return dbPromise;
@@ -71,13 +99,16 @@ function one<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore)
 const getJob = (id: string) => one<StoredJob | undefined>("jobs", "readonly", (s) => s.get(id));
 const allJobs = () => one<StoredJob[]>("jobs", "readonly", (s) => s.getAll());
 const getFile = (id: string) => one<Blob | undefined>("files", "readonly", (s) => s.get(id));
+const getResult = (id: string) => one<Result | undefined>("results", "readonly", (s) => s.get(id));
 
 /**
  * Прочитати задачу й записати зміну в тій самій транзакції. fn повертає нову задачу або null — нічого
  * не міняти. Задачу, яку тим часом видалили, не воскрешає: її просто немає.
  */
-async function updateJob(id: string, fn: (j: StoredJob) => StoredJob | null): Promise<StoredJob | undefined> {
-  const out = await tx("jobs", "readwrite", (t) => {
+async function updateJob(id: string, fn: (j: StoredJob) => StoredJob | null,
+  result?: Result | null, thumb?: Blob | null): Promise<StoredJob | undefined> {
+  // result: undefined — не чіпати, null — видалити, інакше — записати разом із задачею (і мініатюру, якщо є)
+  const out = await tx(result === undefined ? "jobs" : ["jobs", "results", "thumbs"], "readwrite", (t) => {
     const s = t.objectStore("jobs");
     let next: StoredJob | undefined;
     const g = s.get(id);
@@ -87,6 +118,9 @@ async function updateJob(id: string, fn: (j: StoredJob) => StoredJob | null): Pr
       if (n) {
         s.put(n);
         next = n;
+        if (result === null) t.objectStore("results").delete(id);
+        else if (result) t.objectStore("results").put(result, id);
+        if (result && thumb) t.objectStore("thumbs").put(thumb, id);
       }
     };
     return () => next;
@@ -233,13 +267,15 @@ async function run(id: string) {
   if (!job) return; // видалили чи вже взяла інша вкладка
   currentJob = id;
   let patch: Partial<StoredJob>;
+  let result: Result | undefined;
+  let thumb: Blob | null = null;
   try {
     const file = await getFile(id);
     if (!file) throw new Error("Файл кадру зник зі сховища браузера");
     await init();
     const buf = await file.arrayBuffer();
-    const result = await call<Result>({ type: "process", buf, name: job.filename, mime: job.mime, params: job.params as Params } as Omit<Request, "seq">, [buf], JOB_TIMEOUT_S);
-    patch = { status: "done", result, error: null };
+    ({ result, thumb } = await call<ProcessReply>({ type: "process", buf, name: job.filename, mime: job.mime, params: job.params as Params } as Omit<Request, "seq">, [buf], JOB_TIMEOUT_S));
+    patch = { status: "done", error: null };
   } catch (e) {
     if (e instanceof EngineUnavailable) {
       await updateJob(id, (j) => (j.status === "running" ? { ...j, status: "queued", started: null, attempts: (j.attempts ?? 1) - 1 } : null));
@@ -249,12 +285,13 @@ async function run(id: string) {
   } finally {
     currentJob = null;
   }
-  const finish = (p: Partial<StoredJob>) => updateJob(id, (j) => (j.status === "running" ? { ...j, ...p, finished: now() } : null));
+  const finish = (p: Partial<StoredJob>, r?: Result | null, th?: Blob | null) =>
+    updateJob(id, (j) => (j.status === "running" ? { ...j, ...p, finished: now() } : null), r, th);
   try {
-    await finish(patch);
+    await finish(patch, result, thumb);
   } catch (e) {
     // Результат не вліз у сховище — зберегти хоча б причину
-    await finish({ status: "failed", result: undefined, error: isQuota(e) ? NO_SPACE : `Не вдалося зберегти результат: ${(e as Error).message}` })
+    await finish({ status: "failed", error: isQuota(e) ? NO_SPACE : `Не вдалося зберегти результат: ${(e as Error).message}` }, null)
       .catch(() => {});
   }
 }
@@ -264,15 +301,36 @@ const now = () => isoUtc(new Date());
 // ---------------------------------------------------------------- посилання на файли
 
 const urls = new Map<string, string>();
-async function withLinks(j: StoredJob, withResult: boolean): Promise<Job> {
+/** Мініатюри готових кадрів: "" — її немає (кадр оброблено до їх появи чи браузер не зробив). */
+const thumbUrls = new Map<string, string>();
+const getThumb = (id: string) => one<Blob | undefined>("thumbs", "readonly", (s) => s.get(id));
+
+async function withLinks(j: StoredJob, result?: Result | null): Promise<Job> {
   let url = urls.get(j.id);
   if (!url) {
     const f = await getFile(j.id);
     url = f ? URL.createObjectURL(f) : "";
     urls.set(j.id, url);
   }
-  const { mime: _mime, result, ...rest } = j;
-  return { ...rest, ...(withResult ? { result: result ?? null } : {}), links: { self: `#/${j.id}`, preview: url, original: url } };
+  let thumb = thumbUrls.get(j.id);
+  if (thumb === undefined && (j.status === "done" || j.status === "failed")) {
+    const t = await getThumb(j.id);
+    thumb = t ? URL.createObjectURL(t) : "";
+    thumbUrls.set(j.id, thumb);
+  }
+  const { mime: _mime, ...rest } = j;
+  return {
+    ...rest, ...(result !== undefined ? { result } : {}),
+    links: { self: `#/${j.id}`, preview: url, original: url, ...(thumb ? { thumb } : {}) },
+  };
+}
+
+function forgetUrls(id: string) {
+  for (const m of [urls, thumbUrls]) {
+    const u = m.get(id);
+    if (u) URL.revokeObjectURL(u);
+    m.delete(id);
+  }
 }
 
 // ---------------------------------------------------------------- API
@@ -393,48 +451,49 @@ export const localApi = {
   async jobs(): Promise<Job[]> {
     startQueue();
     const list = (await allJobs()).sort((a, b) => b.created.localeCompare(a.created));
-    return Promise.all(list.map((j) => withLinks(j, false)));
+    return Promise.all(list.map((j) => withLinks(j)));
   },
 
   async job(id: string): Promise<Job> {
-    const j = await getJob(id);
+    const [j, result] = await tx(["jobs", "results"], "readonly", (t) => {
+      const a = t.objectStore("jobs").get(id), b = t.objectStore("results").get(id);
+      return () => [a.result as StoredJob | undefined, b.result as Result | undefined] as const;
+    });
     if (!j) throw new ApiError("Задачу не знайдено");
-    return withLinks(j, true);
+    return withLinks(j, result ?? null);
   },
 
   async remove(id: string): Promise<void> {
     const j = await getJob(id);
     if (!j) throw new ApiError("Задачу не знайдено");
     // Можна видалити й кадр в обробці: результат, коли буде, просто нікуди записати (updateJob не воскрешає)
-    await tx(["jobs", "files"], "readwrite", (t) => {
-      t.objectStore("jobs").delete(id);
-      t.objectStore("files").delete(id);
+    await tx(["jobs", "files", "results", "thumbs"], "readwrite", (t) => {
+      for (const s of ["jobs", "files", "results", "thumbs"]) t.objectStore(s).delete(id);
       return () => undefined;
     });
     changed();
     if (currentJob === id) stopWorker("Кадр видалено");
-    const url = urls.get(id);
-    if (url) URL.revokeObjectURL(url);
-    urls.delete(id);
+    forgetUrls(id);
   },
 
   async observe(id: string, body: ObservationUpdate): Promise<Job> {
     const j = await getJob(id);
     if (!j) throw new ApiError("Задачу не знайдено");
-    if (j.status !== "done" || !j.result) throw new ApiError("Кадр ще не оброблено");
+    const old = j.status === "done" ? await getResult(id) : undefined;
+    if (!old) throw new ApiError("Кадр ще не оброблено");
     const fields: Record<string, string> = {};
     for (const k of ["time", "lat", "lon", "elevation_m"] as const) if (body[k] != null && body[k] !== "") fields[k] = String(body[k]);
     const params = parseParams(fields);
     if (!Object.keys(params).length) throw new ApiError("Вкажіть час (time) або місце (lat і lon)");
-    if (!j.result.solved) throw new ApiError("Кадр не розв'язано: висоти й планети рахувати нема від чого");
+    if (!old.solved) throw new ApiError("Кадр не розв'язано: висоти й планети рахувати нема від чого");
     // Перерахунку каталог і tetra3 не потрібні (усе — з результату й WCS), тож рушій не піднімається
-    const result = await call<Result>({ type: "reobserve", result: j.result, params } as Omit<Request, "seq">, [], OBSERVE_TIMEOUT_S);
-    const saved = await updateJob(id, (c) => (c.status === "done" ? { ...c, result, params: { ...c.params, ...params } } : null))
+    const result = await call<Result>({ type: "reobserve", result: old, params } as Omit<Request, "seq">, [], OBSERVE_TIMEOUT_S);
+    const saved = await updateJob(id, (c) => (c.status === "done" ? { ...c, params: { ...c.params, ...params } } : null), result)
       .catch((e) => {
         throw new ApiError(isQuota(e) ? NO_SPACE : `Не вдалося зберегти результат: ${(e as Error).message}`);
       });
     if (!saved) throw new ApiError("Задачу не знайдено");
-    return withLinks(saved, true);
+    return withLinks(saved, result);
   },
 
   async upload(form: FormData, onProgress: (fraction: number) => void): Promise<Job> {
@@ -466,6 +525,9 @@ export const localApi = {
     changed();
     onProgress(1);
     kick();
-    return withLinks(job, false);
+    return withLinks(job);
   },
 };
+
+/** «@backend» статичної збірки (vite.config.js). */
+export const backend: Backend = localApi;

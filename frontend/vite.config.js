@@ -7,6 +7,7 @@
 // щоб не потрапляти в серверну збірку. tetra3.wasm імпортує worker (src/engine), тож він
 // отримує ім'я з хешем, як JS.
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
 // Content-Security-Policy статичної версії: сторінка не ходить нікуди, крім свого сайту, тож
@@ -37,6 +38,10 @@ export default defineConfig(({ mode }) => {
       assetsInlineLimit: 0,
     },
     worker: { format: "es" },
+    // Бекенд сторінки (src/api.ts): HTTP-клієнт сервера або рушій у браузері
+    resolve: {
+      alias: { "@backend": fileURLToPath(new URL(isStatic ? "src/engine/local.ts" : "src/httpApi.ts", import.meta.url)) },
+    },
     plugins: isStatic
       ? [{
           name: "relative-static-paths",

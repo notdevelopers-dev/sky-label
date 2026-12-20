@@ -6,7 +6,8 @@ import { targetCard } from "./cards";
 import { exportAnnotatedPng } from "./exportPng";
 import { TIER_ZOOM, bodyGlyph, bodyName, bodyRadius, constellationName, labelTier, starRadius, type Layer, type Target } from "./marks";
 import { arc, compass, dms, h, hms, icon, num, s } from "./util";
-import { altAz, makeWcs, type Wcs } from "./wcs";
+import { altAz } from "./altaz";
+import { SipWcs } from "./engine/sip";
 
 const LAYER_UA: Record<Layer, [string, string]> = {
   stars: ["Зорі", "S"],
@@ -67,7 +68,7 @@ export class Viewer {
   private readout: HTMLElement;
   private scaleBar: HTMLElement;
   private markers: Marker[] = [];
-  private wcs: Wcs | null;
+  private wcs: SipWcs | null;
   private W: number;
   private H: number;
   private sc = 1;
@@ -91,7 +92,8 @@ export class Viewer {
   ) {
     this.W = result.image.width;
     this.H = result.image.height;
-    this.wcs = result.solution ? makeWcs(result.solution.wcs_header) : null;
+    const hdr = result.solution?.wcs_header;
+    this.wcs = hdr && String(hdr.CTYPE1 ?? "").includes("TAN") ? SipWcs.fromHeader(hdr) : null;
     if (!result.horizontal) this.layers.grid = false;
     if (!result.constellations?.length) this.layers.constellations = false;
     if (!result.solved) this.layers.detections = true;
@@ -665,7 +667,7 @@ export class Viewer {
     }
     const parts: Node[] = [h("span", {}, `x ${Math.round(x)} · y ${Math.round(y)}`)];
     const world = this.wcs?.pixToWorld(x, y);
-    if (world) {
+    if (world && Number.isFinite(world[1])) {
       parts.push(h("span", {}, `α ${hms(world[0])}`), h("span", {}, `δ ${dms(world[1])}`));
       const obs = this.result.observation;
       if (obs.time_utc) {

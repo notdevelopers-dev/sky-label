@@ -25,7 +25,8 @@ export function maxMegapixels(): number {
   return Math.min(100, Math.max(12, Math.round(gb * 12.5)));
 }
 
-/** Розмір кадру із заголовка JPEG, PNG чи WebP — без декодування. null, якщо формат інший чи заголовок не знайдено. */
+/** Розмір кадру із заголовка JPEG, PNG, WebP, GIF, BMP чи AVIF/HEIC — без декодування.
+ *  null, якщо формат інший чи заголовок не знайдено. */
 export function imageSize(buf: ArrayBuffer): { width: number; height: number } | null {
   const b = new Uint8Array(buf);
   const dv = new DataView(buf);
@@ -44,6 +45,26 @@ export function imageSize(buf: ArrayBuffer): { width: number; height: number } |
     if (kind === "VP8X")
       return { width: 1 + (b[24] | (b[25] << 8) | (b[26] << 16)), height: 1 + (b[27] | (b[28] << 8) | (b[29] << 16)) };
     return null;
+  }
+  // GIF: логічний екран
+  if (b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38)
+    return { width: dv.getUint16(6, true), height: dv.getUint16(8, true) };
+  // BMP: BITMAPCOREHEADER (12 байтів, 16-бітні розміри) чи новіші (32-бітні; висота від'ємна — рядки згори вниз)
+  if (b[0] === 0x42 && b[1] === 0x4d) {
+    if (dv.getUint32(14, true) === 12) return { width: dv.getUint16(18, true), height: dv.getUint16(20, true) };
+    return { width: Math.abs(dv.getInt32(18, true)), height: Math.abs(dv.getInt32(22, true)) };
+  }
+  // AVIF / HEIC (ISO BMFF): властивості «ispe» у meta. Їх кілька (мініатюра, плитки сітки, сам кадр),
+  // тож береться найбільша — для перевірки пам'яті це безпечна оцінка
+  if (dv.getUint32(4) === 0x66747970) {
+    let best: { width: number; height: number } | null = null;
+    const end = Math.min(b.length - 20, 1 << 20);
+    for (let i = 4; i < end; i++) {
+      if (b[i] !== 0x69 || b[i + 1] !== 0x73 || b[i + 2] !== 0x70 || b[i + 3] !== 0x65) continue;
+      const width = dv.getUint32(i + 8), height = dv.getUint32(i + 12);
+      if (!best || width * height > best.width * best.height) best = { width, height };
+    }
+    return best;
   }
   // JPEG: перший маркер SOFn (мініатюра EXIF лежить усередині APP1 і пропускається разом із ним)
   if (b[0] === 0xff && b[1] === 0xd8) {

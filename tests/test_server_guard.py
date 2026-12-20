@@ -7,7 +7,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-from sky_label.server import ALLOWED, _allowed_hosts, _content_disposition, guard
+from sky_label.server import ALLOWED, SECURITY_HEADERS, _allowed_hosts, _content_disposition, _security_headers, guard
 from test_observation import CFG
 
 
@@ -59,3 +59,21 @@ def test_content_disposition_keeps_unicode_and_cannot_break_the_header():
     assert v.startswith('attachment; filename="')
     assert v.count('"') == 2
     assert "filename*=UTF-8''%D0%B7%D0%BE%D1%80%D1%8F%20%22a%22.jpg" in v
+
+
+def test_security_headers_on_pages_and_errors():
+    async def run():
+        app = web.Application(middlewares=[guard])
+        app[ALLOWED] = _allowed_hosts(replace(CFG, host="127.0.0.1"))
+        app.on_response_prepare.append(_security_headers)
+        app.router.add_route("*", "/x", _ok)
+        async with TestClient(TestServer(app)) as client:
+            ok = await client.get("/x")
+            denied = await client.get("/x", headers={"Host": "evil.example"})
+            return ok.status, ok.headers, denied.status, denied.headers
+    s1, h1, s2, h2 = asyncio.run(run())
+    assert (s1, s2) == (200, 403)
+    for h in (h1, h2):
+        for k, v in SECURITY_HEADERS.items():
+            assert h[k] == v
+    assert "script-src 'self'" in h1["Content-Security-Policy"]

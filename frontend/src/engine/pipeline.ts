@@ -63,7 +63,7 @@ function decimalYear(t: Date): number {
 const rnd = (v: number, n: number) => Math.round(v * 10 ** n) / 10 ** n;
 
 export async function process(engine: Engine, buf: ArrayBuffer, name: string, type: string, p: Params,
-  onPreview?: () => void): Promise<Result> {
+  onThumb?: (thumb: Blob | null) => void): Promise<Result> {
   const timings: Record<string, number> = {};
   let t0 = performance.now();
   const lap = (key: string) => {
@@ -73,7 +73,8 @@ export async function process(engine: Engine, buf: ArrayBuffer, name: string, ty
   };
   const im = await loadImage(buf, name, type);
   lap("load_s");
-  onPreview?.();
+  onThumb?.(im.thumb ?? null);
+  im.thumb = null;
   return processImage(engine, im, p, timings);
 }
 

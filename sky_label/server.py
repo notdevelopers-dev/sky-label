@@ -5,6 +5,7 @@
     GET    /api/jobs                  список задач
     GET    /api/jobs/{id}             статус і, коли готово, результат
     GET    /api/jobs/{id}/preview     прев'ю (JPEG) у тих самих піксельних координатах
+    GET    /api/jobs/{id}/thumb       мініатюра для списку (JPEG, до 320 px)
     GET    /api/jobs/{id}/original    завантажений оригінал
     DELETE /api/jobs/{id}             видалити задачу
     POST   /api/jobs/{id}/observation новий час і/або місце для готового кадру (JSON),
@@ -71,7 +72,7 @@ def _error(status: int, message: str) -> web.Response:
 def _job_json(job, with_result: dict | None = None) -> dict:
     d = asdict(job)
     base = f"/api/jobs/{job.id}"
-    d["links"] = {"self": base, "preview": f"{base}/preview", "original": f"{base}/original"}
+    d["links"] = {"self": base, "preview": f"{base}/preview", "thumb": f"{base}/thumb", "original": f"{base}/original"}
     if with_result is not None:
         d["result"] = with_result
     return d
@@ -205,6 +206,32 @@ async def guard(request: web.Request, handler):
     return await handler(request)
 
 
+# Сторінка не ходить нікуди, крім цього сервера, і не має вбудованих скриптів чи атрибутів style
+# (та сама політика, що й у статичної збірки, див. frontend/vite.config.js). На помилки сервера
+# й файли вона теж ставиться: тоді чужий HTML чи SVG, відкритий як сторінка, нічого не виконає.
+CSP = "; ".join([
+    "default-src 'none'",
+    "script-src 'self'",
+    "style-src 'self'",
+    "img-src 'self' blob: data:",
+    "connect-src 'self'",
+    "manifest-src 'self'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+])
+SECURITY_HEADERS = {
+    "Content-Security-Policy": CSP,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+}
+
+
+async def _security_headers(request: web.Request, response: web.StreamResponse) -> None:
+    for k, v in SECURITY_HEADERS.items():
+        response.headers.setdefault(k, v)
+
+
 def _content_disposition(filename: str) -> str:
     """attachment з іменем у UTF-8 (RFC 6266) і ASCII-запасом без лапок і керівних символів."""
     from urllib.parse import quote
@@ -304,6 +331,17 @@ async def get_preview(request: web.Request) -> web.StreamResponse:
     return web.FileResponse(f, headers={"Cache-Control": "private, no-cache"})
 
 
+async def get_thumb(request: web.Request) -> web.StreamResponse:
+    jobs = request.app[JOBS]
+    job = jobs.get(request.match_info["id"])
+    d = jobs.job_dir(request.match_info["id"])
+    # Кадри, оброблені до появи мініатюр, мають лише прев'ю
+    f = next((p for p in (d / "thumb.jpg", d / "preview.jpg") if p.is_file()), None)
+    if job is None or f is None:
+        return _error(404, "Мініатюри ще немає")
+    return web.FileResponse(f, headers={"Cache-Control": "private, no-cache"})
+
+
 async def get_original(request: web.Request) -> web.StreamResponse:
     jobs = request.app[JOBS]
     job = jobs.get(request.match_info["id"])
@@ -386,6 +424,7 @@ def create_app(cfg: Config) -> web.Application:
     async def on_cleanup(app: web.Application) -> None:
         await app[JOBS].stop()
 
+    app.on_response_prepare.append(_security_headers)
     app.on_startup.append(on_startup)
     app.on_cleanup.append(on_cleanup)
     app.router.add_get("/", index)
@@ -395,6 +434,7 @@ def create_app(cfg: Config) -> web.Application:
     app.router.add_get(f"/api/jobs/{JOB_ID}", get_job)
     app.router.add_delete(f"/api/jobs/{JOB_ID}", delete_job)
     app.router.add_get(f"/api/jobs/{JOB_ID}/preview", get_preview)
+    app.router.add_get(f"/api/jobs/{JOB_ID}/thumb", get_thumb)
     app.router.add_get(f"/api/jobs/{JOB_ID}/original", get_original)
     app.router.add_post(f"/api/jobs/{JOB_ID}/observation", set_observation)
     # Тека може з'явитися вже після старту (збірка фронтенду), тож додаємо маршрут завжди

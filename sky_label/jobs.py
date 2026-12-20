@@ -4,6 +4,7 @@
     job.json       — статус і параметри
     original.<ext> — завантажений файл
     preview.jpg    — прев'ю тієї самої орієнтації й розміру
+    thumb.jpg      — мініатюра для списку
     result.json    — результат (коли готово)
 """
 
@@ -86,7 +87,7 @@ def _worker_run(job_dir: str, original: str, params: dict) -> None:
         fallback_elevation_m=params.get("fallback_elevation_m"),
     )
     d = Path(job_dir)
-    result = process(d / original, d / "preview.jpg", _worker_cfg, ov)
+    result = process(d / original, d / "preview.jpg", _worker_cfg, ov, thumb_path=d / "thumb.jpg")
     tmp = d / "result.json.tmp"
     tmp.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, d / "result.json")

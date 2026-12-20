@@ -6,6 +6,12 @@ import { Tetra3 } from "./tetra3";
 import wasmUrl from "./tetra3.wasm?url";
 import type { Result } from "../api";
 
+/** Відповідь на process: результат (як result.json) і мініатюра для списку. */
+export interface ProcessReply {
+  result: Result;
+  thumb: Blob | null;
+}
+
 export type Request =
   | { type: "init"; seq: number; base: string }
   | { type: "process"; seq: number; buf: ArrayBuffer; name: string; mime: string; params: Params }
@@ -40,7 +46,9 @@ async function handle(msg: Request): Promise<unknown> {
     }
     case "process": {
       if (!engine) throw new Error("Рушій не ініціалізовано");
-      return process(await engine, msg.buf, msg.name, msg.mime, msg.params);
+      let thumb: Blob | null = null;
+      const result = await process(await engine, msg.buf, msg.name, msg.mime, msg.params, (t) => (thumb = t));
+      return { result, thumb } satisfies ProcessReply;
     }
     case "reobserve":
       return reobserve(msg.result, msg.params);

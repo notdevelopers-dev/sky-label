@@ -10,7 +10,7 @@ const finished = (j: Job) => j.status === "done" || j.status === "failed";
 /** Мініатюра прев'ю; поки обробка триває (прев'ю ще може не бути) — крутилка. */
 function thumbnail(j: Job): HTMLElement {
   if (!finished(j)) return h("span.thumb-ph.spin");
-  const img = h("img", { src: j.links.preview, alt: "", loading: "lazy" });
+  const img = h("img", { src: j.links.thumb ?? j.links.preview, alt: "", loading: "lazy" });
   img.addEventListener("error", () => img.replaceWith(h("span.thumb-ph")), { once: true });
   return img;
 }
