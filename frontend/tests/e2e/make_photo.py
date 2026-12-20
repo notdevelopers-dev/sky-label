@@ -1,0 +1,32 @@
+"""Синтетичне нічне фото з EXIF (час і GPS) для e2e-тестів статичної версії.
+
+Кадр — той самий, що «хвиляста, EXIF час+GPS» у scripts/check_parity.py.
+Потрібен каталог (ASTRO_CATALOG_DIR).
+
+    ASTRO_CATALOG_DIR=./catalog python frontend/tests/e2e/make_photo.py frontend/tests/e2e/.photo/sky.jpg
+"""
+
+import sys
+import warnings
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+import check_accuracy as ca  # noqa: E402
+from check_parity import exif_bytes  # noqa: E402
+from sky_label import catalog, config  # noqa: E402
+
+warnings.filterwarnings("ignore")
+out = Path(sys.argv[1])
+out.parent.mkdir(parents=True, exist_ok=True)
+cat = catalog.load(config.load().catalog_dir)
+ra, dec = cat.positions_at(ca.EPOCH)
+g = ca.render(ca.make_truth("wavy"), cat, ra, dec, 6.5)
+Image.fromarray(np.round(g).astype(np.uint8)).convert("RGB").save(
+    out, "JPEG", quality=90,
+    exif=exif_bytes("2025:04:19 23:00:00", "+02:00", (49.8397, 24.0297, 300), 24))
+print(out, out.stat().st_size // 1024, "КБ")

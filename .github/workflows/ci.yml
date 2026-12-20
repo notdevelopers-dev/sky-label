@@ -88,6 +88,13 @@ jobs:
         run: python scripts/check_accuracy_web.py
       - name: Паритет Python ↔ TS
         run: python scripts/check_parity.py
+      - name: E2E статичної версії (Chromium)
+        working-directory: frontend
+        run: |
+          python tests/e2e/make_photo.py tests/e2e/.photo/sky.jpg
+          npx playwright install --with-deps chromium
+          npm run build:static
+          npm run test:e2e
 
   wasm:
     name: tetra3.wasm відтворюється з коду

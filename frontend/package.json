@@ -10,10 +10,12 @@
     "build:static": "tsc --noEmit && vite build --mode static",
     "dev:static": "vite --mode static",
     "test": "node --import tsx --test tests/*.test.ts",
-    "check:bundle": "node scripts/check-bundle.mjs"
+    "check:bundle": "node scripts/check-bundle.mjs",
+    "test:e2e": "node --import tsx --test --test-concurrency=1 tests/e2e/*.e2e.ts"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
+    "playwright": "1.63.0",
     "tsx": "^4.23.16",
     "typescript": "7.0.2",
     "vite": "8.3.5"

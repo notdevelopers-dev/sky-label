@@ -227,3 +227,4 @@ preview.jpg
 # Фронтенд
 node_modules/
 dist-static/
+frontend/tests/e2e/.photo/

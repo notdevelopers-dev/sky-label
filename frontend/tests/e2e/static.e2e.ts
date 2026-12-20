@@ -1,0 +1,141 @@
+// E2E статичної версії в Chromium (Playwright): збірка dist-static, справжній worker, WASM і дані.
+// Перед запуском: `npm run build:static` (з даними в static-public/data) і тестове фото:
+//   ASTRO_CATALOG_DIR=./catalog python frontend/tests/e2e/make_photo.py frontend/tests/e2e/.photo/sky.jpg
+//   npm run test:e2e
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { extname, join, normalize } from "node:path";
+import { after, before, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { chromium, type Browser, type BrowserContext, type Page } from "playwright";
+
+const DIST = fileURLToPath(new URL("../../dist-static/", import.meta.url));
+const PHOTO = fileURLToPath(new URL(".photo/sky.jpg", import.meta.url));
+const TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm",
+  ".json": "application/json", ".svg": "image/svg+xml", ".gz": "application/octet-stream", ".txt": "text/plain; charset=utf-8",
+};
+
+let server: Server, url: string, browser: Browser;
+
+before(async () => {
+  assert.ok(existsSync(join(DIST, "index.html")), "немає dist-static: спершу npm run build:static");
+  assert.ok(existsSync(join(DIST, "data/manifest.json")), "у dist-static немає даних: scripts/prepare_web_data.py перед збіркою");
+  assert.ok(existsSync(PHOTO), "немає тестового фото: tests/e2e/make_photo.py");
+  // Простий статичний хостинг, як GitHub Pages: без стискання, без особливих заголовків
+  server = createServer((req, res) => {
+    const path = normalize(decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname));
+    const file = join(DIST, path.endsWith("/") ? path + "index.html" : path);
+    if (!file.startsWith(DIST) || !existsSync(file)) return void res.writeHead(404).end();
+    res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
+  });
+  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  browser = await chromium.launch();
+});
+
+after(async () => {
+  await browser?.close();
+  server?.close();
+});
+
+/** Контекст браузера, що збирає помилки сторінки, консолі й порушення CSP: тести вимагають, щоб їх не було. */
+async function context(): Promise<{ ctx: BrowserContext; problems: string[]; page: () => Promise<Page> }> {
+  const ctx = await browser.newContext({ acceptDownloads: true });
+  await ctx.addInitScript(() =>
+    document.addEventListener("securitypolicyviolation", (e) => console.error(`CSP: ${e.violatedDirective} ${e.blockedURI}`)));
+  const problems: string[] = [];
+  const page = async () => {
+    const p = await ctx.newPage();
+    p.on("console", (m) => { if (m.type() === "error") problems.push(m.text()); });
+    p.on("pageerror", (e) => problems.push(e.message));
+    await p.goto(url);
+    await p.waitForSelector("#health .pill", { timeout: 60_000 });
+    return p;
+  };
+  return { ctx, problems, page };
+}
+
+type JobRow = { filename: string; status: string; started?: string; error?: string };
+const jobs = (p: Page) => p.evaluate(() => new Promise<JobRow[]>((res, rej) => {
+  const r = indexedDB.open("skylabel");
+  r.onerror = () => rej(r.error);
+  r.onsuccess = () => {
+    const q = r.result.transaction("jobs").objectStore("jobs").getAll();
+    q.onsuccess = () => res(q.result.map((j: JobRow) => ({ filename: j.filename, status: j.status, started: j.started, error: j.error })));
+  };
+}));
+
+async function upload(p: Page, name: string) {
+  await p.setInputFiles("#rail-file", { name, mimeType: "image/jpeg", buffer: readFileSync(PHOTO) });
+}
+
+test("фото обробляється в браузері: результат, вкладки, JSON, без помилок і порушень CSP", async () => {
+  const { ctx, problems, page } = await context();
+  const p = await page();
+  assert.equal(await p.$("#boot-fail"), null, "запасне повідомлення прибрано");
+  await upload(p, "sky.jpg");
+  await p.waitForSelector(".result", { timeout: 120_000 });
+  for (const tab of await p.$$("[role=tab]")) await tab.click();
+  const [dl] = await Promise.all([p.waitForEvent("download"), p.click('button:has-text("Результат (JSON)")')]);
+  const result = JSON.parse(readFileSync((await dl.path())!, "utf8"));
+  assert.equal(result.solved, true);
+  assert.ok(result.solution.matched_stars >= 300, `зіставлено ${result.solution.matched_stars} зір`);
+  assert.equal(result.observation.location.source, "exif");
+  assert.ok(result.horizontal, "є горизонт: час і місце з EXIF");
+  // Після перезавантаження кадр лишається (IndexedDB), і повторна обробка не запускається
+  await p.reload();
+  await p.waitForSelector(".result", { timeout: 60_000 });
+  assert.deepEqual((await jobs(p)).map((j) => j.status), ["done"]);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test("дві вкладки: одна черга; кадр з другої обробляє лідер; після закриття лідера черга переходить", async () => {
+  const { ctx, problems, page } = await context();
+  const a = await page();
+  await upload(a, "a1.jpg");
+  await a.waitForSelector(".pending");
+  // Друга вкладка, відкрита посеред обробки, не перезапускає задачу
+  const b = await page();
+  const startedA1 = (await jobs(a)).find((j) => j.filename === "a1.jpg")?.started;
+  await a.waitForSelector(".result", { timeout: 120_000 });
+  const a1 = (await jobs(a)).find((j) => j.filename === "a1.jpg");
+  assert.equal(a1?.status, "done");
+  if (startedA1) assert.equal(a1?.started, startedA1, "задачу не запустили вдруге");
+  // Кадр, завантажений у вкладці B (не лідер), обробляє A, а B показує результат
+  await upload(b, "b1.jpg");
+  await b.waitForSelector(".result", { timeout: 120_000 });
+  // Лідер закривається посеред обробки — B дообробляє
+  await upload(b, "b2.jpg");
+  await b.waitForSelector(".pending");
+  await a.close();
+  await b.waitForSelector(".result", { timeout: 120_000 });
+  const all = await jobs(b);
+  assert.deepEqual(all.map((j) => j.status).sort(), ["done", "done", "done"], JSON.stringify(all));
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test("браузеру бракує можливостей — зрозумілий екран замість зламаної сторінки", async () => {
+  const ctx = await browser.newContext();
+  await ctx.addInitScript(() => {
+    delete (globalThis as { DecompressionStream?: unknown }).DecompressionStream;
+  });
+  const p = await ctx.newPage();
+  await p.goto(url);
+  await p.waitForSelector(".failed", { timeout: 15_000 });
+  assert.match((await p.textContent(".failed")) ?? "", /DecompressionStream/);
+  await ctx.close();
+});
+
+test("без JavaScript через 15 с видно пояснення", async () => {
+  const ctx = await browser.newContext({ javaScriptEnabled: false });
+  const p = await ctx.newPage();
+  await p.goto(url);
+  assert.equal(await p.isVisible("#boot-fail"), false);
+  await p.waitForSelector("#boot-fail", { state: "visible", timeout: 20_000 });
+  await ctx.close();
+});

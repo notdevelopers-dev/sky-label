@@ -59,6 +59,8 @@ ASTRO_CATALOG_DIR=./catalog python -m sky_label.cli photo.dng --out result.json 
 
 Тести без каталогу й мережі (геометрія, підгонка дисторсії, вибір місця, параметри API): `pip install -r requirements-dev.txt && python -m pytest`.
 
+Тести TS-рушія статичної версії: `cd frontend && npm test`; e2e у Chromium — `npm run test:e2e` (див. `frontend/tests/e2e/static.e2e.ts`). Перевірка, що сервер і статична версія дають той самий `result.json`: `ASTRO_CATALOG_DIR=./catalog python scripts/check_parity.py` (`PARITY_PHOTOS=<тека>` — ще й на своїх фото). Усе це, разом із перевіркою точності, запускає CI (`.github/workflows/ci.yml`) на кожен push.
+
 Перевірка точності після змін у пошуку зір чи уточненні: `ASTRO_CATALOG_DIR=./catalog python scripts/check_accuracy.py` (синтетичні кадри з відомою «правдою»: без дисторсії, бочка, «хвиляста» дисторсія телефона, вузьке поле; зорі по всьому кадру, лише в половині чи чверті, лише яскраві; похибка рахується по всьому кадру, зокрема там, де зір немає; код 1, якщо щось поза порогами).
 
 Для роботи над сторінкою з гарячим перезавантаженням: запустіть сервер, а поруч `cd frontend && npm run dev` (Vite на `http://localhost:5173/static/`, запити `/api` йдуть на `127.0.0.1:8080`; інша адреса — через `ASTRO_API`).
