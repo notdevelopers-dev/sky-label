@@ -1,0 +1,107 @@
+# Перевірки на кожен push і pull request. Тексти кроків — українською, як і решта проєкту.
+name: CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: Python — модульні тести
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  frontend:
+    name: Фронтенд — типи, тести, збірки, бюджет
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+      - run: npm run build:static
+      - name: Бюджет розміру і серверна збірка без рушія
+        run: npm run check:bundle
+
+  accuracy:
+    name: Точність і паритет Python ↔ TS
+    runs-on: ubuntu-24.04
+    env:
+      ASTRO_CATALOG_DIR: ${{ github.workspace }}/catalog
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - run: npm ci
+        working-directory: frontend
+      # Каталог (~15 с збірки плюс завантаження HYG) — з кешу, доки не змінилися скрипт чи залежності
+      - uses: actions/cache@v4
+        id: catalog
+        with:
+          path: catalog
+          key: catalog-${{ hashFiles('scripts/prepare_data.py', 'requirements.txt') }}
+      - if: steps.catalog.outputs.cache-hit != 'true'
+        run: python scripts/prepare_data.py --out ./catalog
+      - name: Дані статичної версії
+        run: python scripts/prepare_web_data.py --catalog ./catalog
+      - name: Дані статичної версії відтворювані
+        run: |
+          python scripts/prepare_web_data.py --catalog ./catalog --out "$RUNNER_TEMP/web-data"
+          diff frontend/static-public/data/manifest.json "$RUNNER_TEMP/web-data/manifest.json"
+      - name: Точність, Python
+        run: python scripts/check_accuracy.py
+      - name: Точність, TS-рушій
+        run: python scripts/check_accuracy_web.py
+      - name: Паритет Python ↔ TS
+        run: python scripts/check_parity.py
+
+  wasm:
+    name: tetra3.wasm відтворюється з коду
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Toolchain і ціль бере rustup з wasm/tetra3-web/rust-toolchain.toml
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            wasm/tetra3-web/target
+          key: wasm-${{ hashFiles('wasm/tetra3-web/Cargo.lock', 'wasm/tetra3-web/rust-toolchain.toml') }}
+      - run: wasm/tetra3-web/build.sh
+      - name: Зібраний файл збігається із закоміченим
+        run: git diff --exit-code --stat frontend/src/engine/tetra3.wasm

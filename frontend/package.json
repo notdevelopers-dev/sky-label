@@ -9,7 +9,8 @@
     "typecheck": "tsc --noEmit && tsc --noEmit -p tests",
     "build:static": "tsc --noEmit && vite build --mode static",
     "dev:static": "vite --mode static",
-    "test": "node --import tsx --test tests/*.test.ts"
+    "test": "node --import tsx --test tests/*.test.ts",
+    "check:bundle": "node scripts/check-bundle.mjs"
   },
   "devDependencies": {
     "@types/node": "22.20.8",
