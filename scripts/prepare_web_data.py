@@ -115,9 +115,10 @@ def main() -> None:
         "constellations.json — лінії сузір'їв з d3-celestial, (c) 2015 Olaf Frohn, BSD 3-Clause "
         "(див. LICENSE-d3-celestial.txt)\n"
         "  Змінено: вершини прив'язано до зір HYG.\n"
-        "tetra3.db — згенеровано tetra3rs з каталогів Gaia DR3 (ESA/Gaia/DPAC, CC BY-SA 3.0 IGO) і\n"
-        "  Hipparcos 2 (ESA), пакет gaia-catalog. https://creativecommons.org/licenses/by-sa/3.0/igo/\n"
-        "  Поширюється на умовах CC BY-SA 3.0 IGO.\n"
+        "tetra3.db — згенеровано tetra3rs з каталогів Gaia DR3 (Credit: ESA, Gaia DPAC) і\n"
+        "  Hipparcos 2 (Credit: ESA), пакет gaia-catalog. https://creativecommons.org/licenses/by-nc/3.0/igo/\n"
+        "  Поширюється на умовах CC BY-NC 3.0 IGO: лише некомерційне використання; на комерційне\n"
+        "  потрібен дозвіл ESA (data.licences@esa.int).\n"
         "Повні тексти й подяка ESA — licenses.txt поруч із сайтом.\n",
         encoding="utf-8",
     )

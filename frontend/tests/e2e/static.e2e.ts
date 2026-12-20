@@ -143,7 +143,7 @@ test("дані й ліцензії: розділ у довідці зі стар
   await p.click(".credits-link button");
   assert.ok(await p.isVisible("#help #credits"), "довідка відкрилася на розділі");
   const text = await p.textContent("#help .credits");
-  for (const s of ["HYG Database", "CC BY-SA 4.0", "Gaia DR3", "CC BY-SA 3.0 IGO", "d3-celestial", "tetra3", "astronomy-engine", "exifr"])
+  for (const s of ["HYG Database", "CC BY-SA 4.0", "Gaia DR3", "CC BY-NC 3.0 IGO", "d3-celestial", "tetra3", "astronomy-engine", "exifr"])
     assert.ok(text?.includes(s), `у розділі є «${s}»`);
   // Розділ — останній, одразу перед кнопкою «Зрозуміло» (після розділів статичної версії)
   assert.equal(await p.$eval("#help form", (f) => f.previousElementSibling?.classList.contains("credits-note")), true);

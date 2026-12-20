@@ -2,9 +2,10 @@
 ====
 
 Файли даних цього сайту (каталог зір, назви, база розпізнавання tetra3) — похідні від даних,
-перелічених нижче, і поширюються на тих самих умовах (ShareAlike): stars.bin і names.json —
-CC BY-SA 4.0, tetra3.db — CC BY-SA 3.0 IGO. Код SkyLabel — під ліцензією MIT (див. нижче);
-на код ці умови не поширюються.
+перелічених нижче, і поширюються на умовах їхніх джерел: stars.bin і names.json — CC BY-SA 4.0
+(ShareAlike), tetra3.db — CC BY-NC 3.0 IGO (лише некомерційне використання; на комерційне
+потрібен дозвіл ESA, див. нижче). Код SkyLabel — під ліцензією MIT (див. нижче); на дані ця
+ліцензія не поширюється.
 
 Автори даних не пов'язані з SkyLabel і не схвалювали його.
 
@@ -18,12 +19,19 @@ names.json (статична версія), stars.npz (сервер).
 
 
 == Каталог Gaia DR3 і Hipparcos 2 (база розпізнавання tetra3) ==
-Gaia DR3: ESA/Gaia/DPAC — https://www.cosmos.esa.int/web/gaia/dr3
-Ліцензія: CC BY-SA 3.0 IGO — https://creativecommons.org/licenses/by-sa/3.0/igo/
-Hipparcos 2: ESA — https://www.cosmos.esa.int/web/hipparcos (для найяскравіших зір;
-вільно доступний для наукового використання).
+Gaia DR3: Credit: ESA, Gaia DPAC — https://www.cosmos.esa.int/web/gaia/dr3
+Hipparcos 2: Credit: ESA — https://www.cosmos.esa.int/web/hipparcos (для найяскравіших зір)
+Ліцензія: CC BY-NC 3.0 IGO — https://creativecommons.org/licenses/by-nc/3.0/igo/
+Умови: Terms and Conditions for the use of data in the ESA Space Science Archives. Дані
+відкриті й безкоштовні за умови подяки (рядки «Credit» вище). Перед будь-яким комерційним
+використанням, зокрема таким, що прямо чи опосередковано приносить прибуток, треба попросити
+дозвіл (ліцензію) в ESA: data.licences@esa.int. Дані не можна використовувати так, щоб це
+означало схвалення ESA. ESA не дає гарантій щодо точності чи придатності даних.
 Отримано через пакет gaia-catalog (MIT) — https://pypi.org/project/gaia-catalog/
 Змінено: tetra3rs будує з каталогу базу шаблонів зоряних груп tetra3.db (лише яскраві зорі).
+Примітка: у тексті ліцензії tetra3 (статична версія, далі в цьому файлі) дані Gaia DR3 названо
+CC BY-SA 3.0 IGO, а Hipparcos — «вільно доступним для наукового використання»; чинні умови
+ESA — CC BY-NC 3.0 IGO, як вище.
 
 Подяка, якої просить ESA (оригінал):
 This work has made use of data from the European Space Agency (ESA) mission Gaia
