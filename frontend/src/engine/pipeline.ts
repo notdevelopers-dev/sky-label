@@ -24,7 +24,7 @@ export interface Engine {
 
 type Observation = Result["observation"];
 
-function resolveLocation(p: Params, meta: ImageMeta): Observation["location"] {
+export function resolveLocation(p: Params, meta: ImageMeta): Observation["location"] {
   let lat: number, lon: number, elev: number | null | undefined, source: Observation["location"]["source"];
   if (p.lat != null && p.lon != null) [lat, lon, elev, source] = [p.lat, p.lon, p.elevation_m, "user"];
   else if (meta.gps_lat != null && meta.gps_lon != null) [lat, lon, elev, source] = [meta.gps_lat, meta.gps_lon, meta.gps_elevation_m, "exif"];
@@ -34,7 +34,7 @@ function resolveLocation(p: Params, meta: ImageMeta): Observation["location"] {
   return { lat, lon, elevation_m: elev ?? DEFAULT_LOCATION.elevation_m, source };
 }
 
-function observationWarnings(obs: Observation): string[] {
+export function observationWarnings(obs: Observation): string[] {
   const out: string[] = [];
   if (obs.time_utc === null) {
     out.push(obs.camera.local_time_without_offset

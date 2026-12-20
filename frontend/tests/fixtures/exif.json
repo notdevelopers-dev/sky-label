@@ -1,0 +1,54 @@
+{
+ "exif_full.jpg": {
+  "time_utc": "2024-11-01T20:30:01.250000+00:00",
+  "local_time_without_offset": null,
+  "exposure_s": 0.004,
+  "focal_length_mm": 2.4,
+  "focal_length_35mm": 23.0,
+  "iso": 800,
+  "make": "TestCam",
+  "model": "Synthetic S24",
+  "gps_lat": -33.9249,
+  "gps_lon": -18.424100000000003,
+  "gps_elevation_m": -31.0
+ },
+ "exif_local.jpg": {
+  "time_utc": null,
+  "local_time_without_offset": "2025-04-19T23:54:31",
+  "exposure_s": 8.0,
+  "focal_length_mm": null,
+  "focal_length_35mm": null,
+  "iso": null,
+  "make": null,
+  "model": null,
+  "gps_lat": null,
+  "gps_lon": null,
+  "gps_elevation_m": null
+ },
+ "exif_gps_zero.jpg": {
+  "time_utc": "2025-04-19T18:54:31+00:00",
+  "local_time_without_offset": null,
+  "exposure_s": null,
+  "focal_length_mm": null,
+  "focal_length_35mm": null,
+  "iso": null,
+  "make": null,
+  "model": null,
+  "gps_lat": null,
+  "gps_lon": null,
+  "gps_elevation_m": null
+ },
+ "exif_none.jpg": {
+  "time_utc": null,
+  "local_time_without_offset": null,
+  "exposure_s": null,
+  "focal_length_mm": null,
+  "focal_length_35mm": null,
+  "iso": null,
+  "make": null,
+  "model": null,
+  "gps_lat": null,
+  "gps_lon": null,
+  "gps_elevation_m": null
+ }
+}
