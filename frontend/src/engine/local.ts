@@ -16,7 +16,7 @@ const DB_NAME = "skylabel";
 
 /** attempts — скільки разів кадр брали в обробку (див. MAX_ATTEMPTS). Результат лежить окремо
  *  (сховище results): список кадрів опитується часто, і клонувати всі результати щоразу не треба. */
-type StoredJob = Omit<Job, "links" | "result"> & { mime: string; attempts?: number };
+type StoredJob = Omit<Job, "links" | "result"> & { mime: string; attempts?: number; keep_original?: boolean };
 
 /** Кадр, на якому обробка двічі обірвалася разом із вкладкою, більше не береться: інакше вкладка, якій
  * не вистачає на нього пам'яті, падала б при кожному відкритті сторінки. */
@@ -28,7 +28,7 @@ const NO_SPACE = "У сховищі браузера забракло місця
 let dbPromise: Promise<IDBDatabase> | null = null;
 function db(): Promise<IDBDatabase> {
   dbPromise ??= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 2);
+    const req = indexedDB.open(DB_NAME, 3);
     req.onupgradeneeded = (ev) => {
       const d = req.result;
       if (ev.oldVersion < 1) {
@@ -49,6 +49,8 @@ function db(): Promise<IDBDatabase> {
           cur.continue();
         };
       }
+      // v3: зменшені копії для показу кадрів, чий оригінал не зберігається
+      if (ev.oldVersion < 3) d.createObjectStore("previews");
     };
     // Іншу вкладку зі старою версією сторінки просимо закрити базу, щоб оновлення не зависло
     req.onblocked = () => console.warn("Оновлення сховища чекає, поки закриються інші вкладки SkyLabel");
@@ -105,29 +107,43 @@ const getResult = (id: string) => one<Result | undefined>("results", "readonly",
  * Прочитати задачу й записати зміну в тій самій транзакції. fn повертає нову задачу або null — нічого
  * не міняти. Задачу, яку тим часом видалили, не воскрешає: її просто немає.
  */
-async function updateJob(id: string, fn: (j: StoredJob) => StoredJob | null,
-  result?: Result | null, thumb?: Blob | null): Promise<StoredJob | undefined> {
-  // result: undefined — не чіпати, null — видалити, інакше — записати разом із задачею (і мініатюру, якщо є)
-  const out = await tx(result === undefined ? "jobs" : ["jobs", "results", "thumbs"], "readwrite", (t) => {
+/** Що записати разом зі зміною задачі. undefined — не чіпати; result: null — видалити результат. */
+interface JobExtras {
+  result?: Result | null;
+  thumb?: Blob | null;
+  display?: Blob | null;
+  /** Видалити оригінал (користувач не просив його зберігати, а обробка вже закінчилась). */
+  dropFile?: boolean;
+}
+
+const ALL_STORES = ["jobs", "files", "results", "thumbs", "previews"];
+
+async function updateJob(id: string, fn: (j: StoredJob) => StoredJob | null, extras?: JobExtras): Promise<StoredJob | undefined> {
+  const out = await tx(extras ? ALL_STORES : "jobs", "readwrite", (t) => {
     const s = t.objectStore("jobs");
     let next: StoredJob | undefined;
     const g = s.get(id);
     g.onsuccess = () => {
       const j = g.result as StoredJob | undefined;
       const n = j ? fn(j) : null;
-      if (n) {
-        s.put(n);
-        next = n;
-        if (result === null) t.objectStore("results").delete(id);
-        else if (result) t.objectStore("results").put(result, id);
-        if (result && thumb) t.objectStore("thumbs").put(thumb, id);
-      }
+      if (!n) return;
+      s.put(n);
+      next = n;
+      if (!extras) return;
+      if (extras.result === null) t.objectStore("results").delete(id);
+      else if (extras.result) t.objectStore("results").put(extras.result, id);
+      if (extras.thumb) t.objectStore("thumbs").put(extras.thumb, id);
+      if (extras.display) t.objectStore("previews").put(extras.display, id);
+      if (extras.dropFile) t.objectStore("files").delete(id);
     };
     return () => next;
   });
   if (out) changed();
   return out;
 }
+
+/** Оригінал зберігається, якщо так вибрали при завантаженні (кадри до появи вибору — завжди). */
+const keepsOriginal = (j: StoredJob) => j.keep_original !== false;
 
 const isQuota = (e: unknown) => (e as DOMException | null)?.name === "QuotaExceededError";
 
@@ -268,13 +284,16 @@ async function run(id: string) {
   currentJob = id;
   let patch: Partial<StoredJob>;
   let result: Result | undefined;
-  let thumb: Blob | null = null;
+  let thumb: Blob | null = null, display: Blob | null = null;
+  const keep = keepsOriginal(job);
   try {
     const file = await getFile(id);
     if (!file) throw new Error("Файл кадру зник зі сховища браузера");
     await init();
     const buf = await file.arrayBuffer();
-    ({ result, thumb } = await call<ProcessReply>({ type: "process", buf, name: job.filename, mime: job.mime, params: job.params as Params } as Omit<Request, "seq">, [buf], JOB_TIMEOUT_S));
+    ({ result, thumb, display } = await call<ProcessReply>({
+      type: "process", buf, name: job.filename, mime: job.mime, params: job.params as Params, display: !keep,
+    } as Omit<Request, "seq">, [buf], JOB_TIMEOUT_S));
     patch = { status: "done", error: null };
   } catch (e) {
     if (e instanceof EngineUnavailable) {
@@ -285,15 +304,17 @@ async function run(id: string) {
   } finally {
     currentJob = null;
   }
-  const finish = (p: Partial<StoredJob>, r?: Result | null, th?: Blob | null) =>
-    updateJob(id, (j) => (j.status === "running" ? { ...j, ...p, finished: now() } : null), r, th);
+  const finish = (p: Partial<StoredJob>, x: JobExtras) =>
+    updateJob(id, (j) => (j.status === "running" ? { ...j, ...p, finished: now() } : null), x);
   try {
-    await finish(patch, result, thumb);
+    // Оригінал, який не просили зберігати, зникає разом із записом результату (одна транзакція)
+    await finish(patch, { result, thumb, display, dropFile: !keep });
   } catch (e) {
     // Результат не вліз у сховище — зберегти хоча б причину
-    await finish({ status: "failed", error: isQuota(e) ? NO_SPACE : `Не вдалося зберегти результат: ${(e as Error).message}` }, null)
-      .catch(() => {});
+    await finish({ status: "failed", error: isQuota(e) ? NO_SPACE : `Не вдалося зберегти результат: ${(e as Error).message}` },
+      { result: null, dropFile: !keep }).catch(() => {});
   }
+  if (!keep) forgetUrls(id); // blob-адреса оригіналу тримала б його в пам'яті вкладки
 }
 
 const now = () => isoUtc(new Date());
@@ -305,28 +326,44 @@ const urls = new Map<string, string>();
 const thumbUrls = new Map<string, string>();
 const getThumb = (id: string) => one<Blob | undefined>("thumbs", "readonly", (s) => s.get(id));
 
+/** Зменшені копії для показу (кадри без збереженого оригіналу). */
+const displayUrls = new Map<string, string>();
+const getDisplay = (id: string) => one<Blob | undefined>("previews", "readonly", (s) => s.get(id));
+
+/** blob-адреса з кешу або нова з Blob у сховищі ("" — немає). */
+async function blobUrl(cache: Map<string, string>, id: string, get: (id: string) => Promise<Blob | undefined>): Promise<string> {
+  let u = cache.get(id);
+  if (u === undefined) {
+    const b = await get(id);
+    u = b ? URL.createObjectURL(b) : "";
+    cache.set(id, u);
+  }
+  return u;
+}
+
 async function withLinks(j: StoredJob, result?: Result | null): Promise<Job> {
-  let url = urls.get(j.id);
-  if (!url) {
-    const f = await getFile(j.id);
-    url = f ? URL.createObjectURL(f) : "";
-    urls.set(j.id, url);
+  const finished = j.status === "done" || j.status === "failed";
+  let original = "", preview: string;
+  if (finished && !keepsOriginal(j)) {
+    // Оригіналу вже немає: показуємо зменшену копію. Адресу оригіналу, якщо вкладка тримала її з часу
+    // обробки, звільняємо, щоб не тримати важкий файл у пам'яті
+    const stale = urls.get(j.id);
+    if (stale) URL.revokeObjectURL(stale);
+    urls.delete(j.id);
+    preview = await blobUrl(displayUrls, j.id, getDisplay);
+  } else {
+    original = preview = await blobUrl(urls, j.id, getFile);
   }
-  let thumb = thumbUrls.get(j.id);
-  if (thumb === undefined && (j.status === "done" || j.status === "failed")) {
-    const t = await getThumb(j.id);
-    thumb = t ? URL.createObjectURL(t) : "";
-    thumbUrls.set(j.id, thumb);
-  }
-  const { mime: _mime, ...rest } = j;
+  const thumb = finished ? await blobUrl(thumbUrls, j.id, getThumb) : "";
+  const { mime: _mime, keep_original: _keep, ...rest } = j;
   return {
     ...rest, ...(result !== undefined ? { result } : {}),
-    links: { self: `#/${j.id}`, preview: url, original: url, ...(thumb ? { thumb } : {}) },
+    links: { self: `#/${j.id}`, preview, original, ...(thumb ? { thumb } : {}) },
   };
 }
 
 function forgetUrls(id: string) {
-  for (const m of [urls, thumbUrls]) {
+  for (const m of [urls, thumbUrls, displayUrls]) {
     const u = m.get(id);
     if (u) URL.revokeObjectURL(u);
     m.delete(id);
@@ -379,7 +416,9 @@ async function lead() {
     if (j.status === "running")
       await updateJob(j.id, (c) => c.status !== "running" ? null
         : (c.attempts ?? 1) >= MAX_ATTEMPTS ? { ...c, status: "failed", error: CRASHED, finished: now() }
-        : { ...c, status: "queued", started: null });
+        : { ...c, status: "queued", started: null },
+      // Провалений кадр не обробиться знову, тож його оригінал (якщо не просили зберігати) більше не потрібен
+      { dropFile: !keepsOriginal(j) && (j.attempts ?? 1) >= MAX_ATTEMPTS });
   await pump();
 }
 
@@ -467,8 +506,8 @@ export const localApi = {
     const j = await getJob(id);
     if (!j) throw new ApiError("Задачу не знайдено");
     // Можна видалити й кадр в обробці: результат, коли буде, просто нікуди записати (updateJob не воскрешає)
-    await tx(["jobs", "files", "results", "thumbs"], "readwrite", (t) => {
-      for (const s of ["jobs", "files", "results", "thumbs"]) t.objectStore(s).delete(id);
+    await tx(ALL_STORES, "readwrite", (t) => {
+      for (const s of ALL_STORES) t.objectStore(s).delete(id);
       return () => undefined;
     });
     changed();
@@ -488,7 +527,7 @@ export const localApi = {
     if (!old.solved) throw new ApiError("Кадр не розв'язано: висоти й планети рахувати нема від чого");
     // Перерахунку каталог і tetra3 не потрібні (усе — з результату й WCS), тож рушій не піднімається
     const result = await call<Result>({ type: "reobserve", result: old, params } as Omit<Request, "seq">, [], OBSERVE_TIMEOUT_S);
-    const saved = await updateJob(id, (c) => (c.status === "done" ? { ...c, params: { ...c.params, ...params } } : null), result)
+    const saved = await updateJob(id, (c) => (c.status === "done" ? { ...c, params: { ...c.params, ...params } } : null), { result })
       .catch((e) => {
         throw new ApiError(isQuota(e) ? NO_SPACE : `Не вдалося зберегти результат: ${(e as Error).message}`);
       });
@@ -505,11 +544,14 @@ export const localApi = {
     form.forEach((v, k) => {
       if (typeof v === "string") fields[k] = v;
     });
+    // Лише для статичної версії: чи лишати оригінал після обробки (за замовчуванням — ні)
+    const keep = fields.keep_original === "1";
+    delete fields.keep_original;
     const params = parseParams(fields);
     const id = newId();
     const job: StoredJob = {
       id, filename: file.name, original: file.name, mime: file.type, status: "queued", created: now(),
-      started: null, finished: null, error: null, params: params as Record<string, number | string>,
+      started: null, finished: null, error: null, params: params as Record<string, number | string>, keep_original: keep,
     };
     try {
       // Файл і задача — однією транзакцією: або є обидва, або жодного

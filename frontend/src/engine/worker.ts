@@ -10,11 +10,13 @@ import type { Result } from "../api";
 export interface ProcessReply {
   result: Result;
   thumb: Blob | null;
+  /** Зменшена копія для показу (лише на прохання: коли оригінал не зберігається). */
+  display: Blob | null;
 }
 
 export type Request =
   | { type: "init"; seq: number; base: string }
-  | { type: "process"; seq: number; buf: ArrayBuffer; name: string; mime: string; params: Params }
+  | { type: "process"; seq: number; buf: ArrayBuffer; name: string; mime: string; params: Params; display: boolean }
   | { type: "reobserve"; seq: number; result: Result; params: Params };
 
 export type Reply =
@@ -46,9 +48,10 @@ async function handle(msg: Request): Promise<unknown> {
     }
     case "process": {
       if (!engine) throw new Error("Рушій не ініціалізовано");
-      let thumb: Blob | null = null;
-      const result = await process(await engine, msg.buf, msg.name, msg.mime, msg.params, (t) => (thumb = t));
-      return { result, thumb } satisfies ProcessReply;
+      let thumb: Blob | null = null, display: Blob | null = null;
+      const result = await process(await engine, msg.buf, msg.name, msg.mime, msg.params,
+        { display: msg.display, done: (t, d) => ((thumb = t), (display = d)) });
+      return { result, thumb, display } satisfies ProcessReply;
     }
     case "reobserve":
       return reobserve(msg.result, msg.params);

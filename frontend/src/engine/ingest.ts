@@ -30,20 +30,24 @@ export interface LoadedImage {
   meta: ImageMeta;
   /** Мініатюра для списку кадрів (JPEG, до THUMB_PX), якщо середовище вміє її зробити. */
   thumb?: Blob | null;
+  /** Зменшена копія для показу (JPEG, до DISPLAY_PX), коли оригінал не зберігається. */
+  display?: Blob | null;
 }
 
 /** Більша сторона мініатюри — як THUMB_PX у pipeline.py. */
 const THUMB_PX = 320;
+/** Більша сторона копії для показу замість оригіналу: на екрані різкості досить, а важить у ~10 разів менше. */
+export const DISPLAY_PX = 2048;
 
-async function makeThumb(bmp: ImageBitmap): Promise<Blob | null> {
+async function scaledJpeg(bmp: ImageBitmap, maxPx: number, quality: number): Promise<Blob | null> {
   try {
-    const k = Math.min(1, THUMB_PX / Math.max(bmp.width, bmp.height));
+    const k = Math.min(1, maxPx / Math.max(bmp.width, bmp.height));
     const c = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k)));
     const ctx = c.getContext("2d");
     if (!ctx) return null;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(bmp, 0, 0, c.width, c.height);
-    return await c.convertToBlob({ type: "image/jpeg", quality: 0.8 });
+    return await c.convertToBlob({ type: "image/jpeg", quality });
   } catch {
     return null; // без мініатюри список покаже сам файл
   }
@@ -123,7 +127,7 @@ export async function readMeta(buf: ArrayBuffer): Promise<ImageMeta> {
   return m;
 }
 
-export async function loadImage(buf: ArrayBuffer, name: string, type: string): Promise<LoadedImage> {
+export async function loadImage(buf: ArrayBuffer, name: string, type: string, withDisplay = false): Promise<LoadedImage> {
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
   if (RAW_EXTENSIONS.has(ext))
     throw new Error("RAW і DNG у статичній версії поки не підтримуються. Завантажте JPG, PNG чи HEIC.");
@@ -150,9 +154,10 @@ export async function loadImage(buf: ArrayBuffer, name: string, type: string): P
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   if (!ctx) throw new Error("Немає 2D-контексту для читання пікселів");
   ctx.drawImage(bmp, 0, 0);
-  const thumb = await makeThumb(bmp);
+  const thumb = await scaledJpeg(bmp, THUMB_PX, 0.8);
+  const display = withDisplay ? await scaledJpeg(bmp, DISPLAY_PX, 0.85) : null;
   bmp.close();
   const rgba = ctx.getImageData(0, 0, width, height).data;
   canvas.width = canvas.height = 0; // звільнити буфер полотна, не чекаючи збирача сміття
-  return { gray: null, rgba, width, height, kind: "raster", meta, thumb };
+  return { gray: null, rgba, width, height, kind: "raster", meta, thumb, display };
 }

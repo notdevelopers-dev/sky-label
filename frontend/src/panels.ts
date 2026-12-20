@@ -300,7 +300,8 @@ export class ResultPanel {
       exportBtn,
       h("button.btn", { onclick: () => download(`${base}.result.json`, JSON.stringify(r, null, 2)) }, icon("download"), "Результат (JSON)"),
       r.solution ? h("button.btn", { onclick: () => download(`${base}.wcs.txt`, fitsHeader(r.solution!.wcs_header), "text/plain") }, icon("download"), "WCS-заголовок") : null,
-      h("a.btn", { href: job.links.original }, icon("download"), "Оригінал"),
+      // У статичній версії оригінал після обробки зберігається, лише якщо так вибрали
+      job.links.original ? h("a.btn", { href: job.links.original }, icon("download"), "Оригінал") : null,
     ));
     out.push(h("h4", {}, "Задача"), h("dl.kv", {},
       kv("Файл", job.filename),

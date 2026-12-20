@@ -5,6 +5,7 @@ import { api, STATIC, type Health, type Job } from "./api";
 import { MAX_FILE_MB, maxMegapixels } from "./engine/limits";
 import { toast, uploadFormVisible } from "./layout";
 import { acceptPastedPair, fillTzSelect, fmtPlace, geolocate, getHome, isoWithOffset, setHome, tzFollowsDate } from "./place";
+import { load, save } from "./storage";
 import { $, h, num } from "./util";
 
 const SUPPORTED = STATIC
@@ -38,8 +39,13 @@ export function renderLocHint() {
   field("lon").placeholder = home ? String(home.lon) : "напр. 30.52";
 }
 
-/** Додати звичне місце: сервер візьме його, лише якщо в EXIF немає GPS. */
+/** Статична версія: чи лишати оригінал фото в браузері після обробки. За замовчуванням — ні:
+ *  фото важать мегабайти, а для показу результату досить зменшеної копії. */
+const KEEP_KEY = "astro-keep-originals";
+
+/** Додати звичне місце (сервер візьме його, лише якщо в EXIF немає GPS) і вибір щодо оригіналу. */
 function appendHome(fd: FormData) {
+  if (STATIC && load(KEEP_KEY, false)) fd.append("keep_original", "1");
   const home = getHome();
   if (home) {
     fd.append("fallback_lat", String(home.lat));
@@ -197,14 +203,31 @@ export function initUpload(opts: { onUploaded: (job: Job) => void; health: () =>
   if (STATIC) staticNotes();
 }
 
+/** Галочка «Зберігати оригінали»: у формі й у довідці (форма буває згорнута), обидві — одне налаштування.
+ *  Діє на кадри, завантажені після зміни. */
+function keepToggle(): HTMLElement {
+  const box = h("input", { type: "checkbox" });
+  // defaultChecked — щоб reset() форми після завантаження не скидав вибір
+  box.checked = box.defaultChecked = load(KEEP_KEY, false);
+  box.addEventListener("change", () => {
+    save(KEEP_KEY, box.checked || null);
+    for (const b of document.querySelectorAll<HTMLInputElement>(".keep-original input")) b.checked = b.defaultChecked = box.checked;
+  });
+  return h("label.check.keep-original", { title: "Інакше після обробки лишаються результат і зменшена копія кадру (до 2048 px)" },
+    box, "Зберігати оригінали фото в браузері");
+}
+
 /** Статична версія: що файл не покидає пристрій, які формати й межі. */
 function staticNotes() {
   $("#dz-sub").textContent = SUPPORTED;
   $<HTMLInputElement>("#file").accept = ".jpg,.jpeg,.png,.webp,.heic,.heif,.avif,.bmp";
-  $("#up-error").before(h("p.hint.local-hint", {}, "🔒 Фото не покидає пристрій: обробка — у вашому браузері."));
+  $("#up-error").before(
+    h("p.hint.local-hint", {}, "🔒 Фото не покидає пристрій: обробка — у вашому браузері."),
+    keepToggle());
   $("#help form").before(
     h("h2", {}, "Де обробляються фото"),
-    h("p", {}, "Усе — у цьому браузері, на вашому пристрої. Фото нікуди не надсилається; кадри й результати зберігаються лише тут і видаляються кнопкою в списку кадрів."),
+    h("p", {}, "Усе — у цьому браузері, на вашому пристрої. Фото нікуди не надсилається. Після обробки тут лишаються результат і зменшена копія кадру (до 2048 px); сам оригінал — лише якщо ввімкнено «Зберігати оригінали фото». Усе видаляється кнопкою в списку кадрів."),
+    keepToggle(),
     h("p", {}, `Межі для цього пристрою: файл до ${MAX_FILE_MB} МБ, кадр до ${maxMegapixels()} Мп, обробка одного кадру — до 3 хв. `,
       "Кадри обробляються по одному в окремому потоці, тож сторінка не підвисає; за 2 хв без роботи обробник закривається й звільняє пам'ять."));
 }

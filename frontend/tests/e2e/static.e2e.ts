@@ -59,6 +59,19 @@ async function context(init?: () => void): Promise<{ ctx: BrowserContext; proble
   return { ctx, problems, page };
 }
 
+/** Сторінка запам'ятала «зберігати оригінали» (за замовчуванням вони після обробки видаляються). */
+const keepOriginals = () => localStorage.setItem("astro-keep-originals", "true");
+
+/** Скільки записів у сховищі IndexedDB. */
+const count = (p: Page, store: string) => p.evaluate((store) => new Promise<number>((res, rej) => {
+  const r = indexedDB.open("skylabel");
+  r.onerror = () => rej(r.error);
+  r.onsuccess = () => {
+    const q = r.result.transaction(store).objectStore(store).count();
+    q.onsuccess = () => res(q.result);
+  };
+}), store);
+
 type JobRow = { id: string; filename: string; status: string; started?: string; error?: string; attempts?: number };
 const jobs = (p: Page) => p.evaluate(() => new Promise<JobRow[]>((res, rej) => {
   const r = indexedDB.open("skylabel");
@@ -105,6 +118,11 @@ test("фото обробляється в браузері: результат,
   assert.ok(result.horizontal, "є горизонт: час і місце з EXIF");
   const [png] = await Promise.all([p.waitForEvent("download"), p.click('button:has-text("Кадр із підписами (PNG)")')]);
   assert.equal(readFileSync((await png.path())!).subarray(1, 4).toString(), "PNG");
+  // За замовчуванням оригінал після обробки не зберігається: лишається копія до 2048 px для показу
+  assert.deepEqual([await count(p, "files"), await count(p, "previews")], [0, 1]);
+  const shown = await p.$eval("img.photo", (i) => Math.max((i as HTMLImageElement).naturalWidth, (i as HTMLImageElement).naturalHeight));
+  assert.equal(shown, 2048);
+  assert.equal(await p.$('a.btn:has-text("Оригінал")'), null);
   // Форма часу й місця: є всі реальні неповногодинні пояси
   await (await p.$$("[role=tab]"))[0].click();
   await p.click('button:has-text("Змінити час і місце")');
@@ -115,6 +133,28 @@ test("фото обробляється в браузері: результат,
   await p.reload();
   await p.waitForSelector(".result", { timeout: 60_000 });
   assert.deepEqual((await jobs(p)).map((j) => j.status), ["done"]);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test("«Зберігати оригінали»: вибір запам'ятовується, оригінал лишається й доступний для завантаження", async () => {
+  const { ctx, problems, page } = await context();
+  const p = await page();
+  // Бічна форма може бути згорнута — галочка є й у довідці
+  await p.keyboard.press("?");
+  await p.check("#help .keep-original input");
+  await p.keyboard.press("Escape");
+  await upload(p, "keep.jpg");
+  await p.waitForSelector(".result", { timeout: 120_000 });
+  assert.deepEqual([await count(p, "files"), await count(p, "previews")], [1, 0]);
+  const shown = await p.$eval("img.photo", (i) => (i as HTMLImageElement).naturalWidth);
+  assert.equal(shown, 3000);
+  for (const tab of await p.$$("[role=tab]")) await tab.click();
+  assert.ok(await p.$('a.btn:has-text("Оригінал")'));
+  await p.reload();
+  await p.waitForSelector("#health .pill");
+  assert.equal(await p.isChecked("#help .keep-original input"), true);
+  assert.equal(await p.isChecked("#upload .keep-original input"), true);
   assert.deepEqual(problems, []);
   await ctx.close();
 });
@@ -180,7 +220,7 @@ const patchJob = (p: Page, id: string, patch: Record<string, unknown>) => p.eval
 }), [id, patch] as const);
 
 test("кадр, на якому сторінка двічі впала, не береться втретє, а позначається помилкою", async () => {
-  const { ctx, page } = await context();
+  const { ctx, page } = await context(keepOriginals);
   const a = await page();
   await upload(a, "crash.jpg");
   await a.waitForSelector(".result", { timeout: 120_000 });
@@ -203,7 +243,7 @@ test("кадр, на якому сторінка двічі впала, не б�
 });
 
 test("сховище старої версії (результат у записі задачі) переноситься: кадр відкривається з результатом", async () => {
-  const { ctx, problems, page } = await context();
+  const { ctx, problems, page } = await context(keepOriginals);
   const a = await page();
   await upload(a, "old.jpg");
   await a.waitForSelector(".result", { timeout: 120_000 });
@@ -249,7 +289,7 @@ test("сховище старої версії (результат у запис
       t.oncomplete = () => res([r.result.version, "result" in j.result, rr.result?.solved === true]);
     };
   }), id);
-  assert.deepEqual(stored, [2, false, true]);
+  assert.deepEqual(stored, [3, false, true]);
   assert.deepEqual(problems, []);
   await ctx.close();
 });

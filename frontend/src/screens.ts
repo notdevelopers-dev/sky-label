@@ -92,7 +92,7 @@ export function failedScreen(job: Job, onDelete: () => void): HTMLElement {
     h("p", {}, job.filename),
     h("pre", {}, job.error ?? "невідома помилка"),
     h("div.row", {},
-      h("a.btn", { href: job.links.original }, icon("download"), "Оригінал"),
+      job.links.original ? h("a.btn", { href: job.links.original }, icon("download"), "Оригінал") : null,
       h("button.btn.danger", { onclick: onDelete }, icon("trash"), "Видалити")));
 }
 
