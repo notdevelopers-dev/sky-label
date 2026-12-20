@@ -1,7 +1,7 @@
 // Текст licenses.txt, який vite.config.js кладе в обидві збірки: дані (licenses/data.txt),
 // код SkyLabel (LICENSE), бібліотеки JavaScript, що йдуть у браузер (усі не-dev пакети з
 // package-lock.json, з текстом ліцензії з самого пакета), і — у статичній збірці — код Rust
-// у tetra3.wasm (src/engine/tetra3.licenses.txt, генерує wasm/tetra3-web/licenses.py).
+// у tetra3.wasm і jxl.wasm (src/engine/*.licenses.txt, генерує wasm/licenses.py).
 // Збірка падає, якщо в пакета немає файлу ліцензії і його тексту в licenses/npm/.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -63,10 +63,12 @@ export function licensesText({ wasm }) {
     "",
     ...runtimePackages().map(packageNotice),
   ];
-  if (wasm) {
-    const rust = join(FRONTEND, "src", "engine", "tetra3.licenses.txt");
-    if (!existsSync(rust)) throw new Error("немає src/engine/tetra3.licenses.txt: wasm/tetra3-web/licenses.py");
-    parts.push("", "КОД RUST У TETRA3.WASM", "=====================", "", readFileSync(rust, "utf8").trim());
-  }
+  if (wasm)
+    for (const mod of ["tetra3", "jxl"]) {
+      const rust = join(FRONTEND, "src", "engine", `${mod}.licenses.txt`);
+      if (!existsSync(rust)) throw new Error(`немає src/engine/${mod}.licenses.txt: його пише wasm/${mod}-web/build.sh`);
+      const title = `КОД RUST У ${mod.toUpperCase()}.WASM`;
+      parts.push("", title, "=".repeat(title.length), "", readFileSync(rust, "utf8").trim());
+    }
   return parts.join("\n").trim() + "\n";
 }

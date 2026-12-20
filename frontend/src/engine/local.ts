@@ -144,6 +144,8 @@ async function updateJob(id: string, fn: (j: StoredJob) => StoredJob | null, ext
 
 /** Оригінал зберігається, якщо так вибрали при завантаженні (кадри до появи вибору — завжди). */
 const keepsOriginal = (j: StoredJob) => j.keep_original !== false;
+/** DNG браузер не показує: для нього завжди робиться копія для показу, навіть коли оригінал зберігається. */
+const needsDisplay = (j: StoredJob) => /\.dng$/i.test(j.filename);
 
 const isQuota = (e: unknown) => (e as DOMException | null)?.name === "QuotaExceededError";
 
@@ -292,7 +294,7 @@ async function run(id: string) {
     await init();
     const buf = await file.arrayBuffer();
     ({ result, thumb, display } = await call<ProcessReply>({
-      type: "process", buf, name: job.filename, mime: job.mime, params: job.params as Params, display: !keep,
+      type: "process", buf, name: job.filename, mime: job.mime, params: job.params as Params, display: !keep || needsDisplay(job),
     } as Omit<Request, "seq">, [buf], JOB_TIMEOUT_S));
     patch = { status: "done", error: null };
   } catch (e) {
@@ -350,6 +352,9 @@ async function withLinks(j: StoredJob, result?: Result | null): Promise<Job> {
     const stale = urls.get(j.id);
     if (stale) URL.revokeObjectURL(stale);
     urls.delete(j.id);
+    preview = await blobUrl(displayUrls, j.id, getDisplay);
+  } else if (finished && needsDisplay(j)) {
+    original = await blobUrl(urls, j.id, getFile);
     preview = await blobUrl(displayUrls, j.id, getDisplay);
   } else {
     original = preview = await blobUrl(urls, j.id, getFile);

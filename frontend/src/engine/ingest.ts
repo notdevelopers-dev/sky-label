@@ -1,10 +1,11 @@
 // Читання фото в браузері (у Web Worker) і метаданих EXIF. Відповідник sky_label/ingest.py.
-// Декодує сам браузер: JPG, PNG, WebP, AVIF, BMP скрізь, HEIC — лише в Safari.
-// RAW/DNG у статичній версії поки не підтримуються (для лінійних DNG потрібен свій декодер JPEG XL).
+// Декодує сам браузер: JPG, PNG, WebP, AVIF, BMP скрізь, HEIC — лише в Safari. Лінійні DNG
+// (Samsung Expert RAW, Apple ProRAW) читає dng.ts; інші RAW і DNG з мозаїкою Баєра — лише сервер.
 
 import exifr from "exifr";
 import { isoUtc } from "./common";
-import { checkPixels, imageSize } from "./limits";
+import { loadLinearDng, type JxlLoader } from "./dng";
+import { checkPixels, imageSize, UnsupportedImage } from "./limits";
 
 export interface ImageMeta {
   time_utc: string | null;
@@ -23,10 +24,12 @@ export interface ImageMeta {
 export interface LoadedImage {
   /** Яскравість; null — рахувати з rgba на льоту (detect), щоб не тримати ще 4 байти на піксель. */
   gray: Float32Array | null;
-  rgba: Uint8ClampedArray;
+  /** 8-бітні пікселі (растр); у DNG — null: прев'ю потрібне лише для мініатюр, і пошук зір його не бачить. */
+  rgba: Uint8ClampedArray | null;
   width: number;
   height: number;
-  kind: "raster";
+  /** raster — звичайне фото (пошук зір відкидає кольорові точки), raw-linear — лінійний DNG. */
+  kind: "raster" | "raw-linear";
   meta: ImageMeta;
   /** Мініатюра для списку кадрів (JPEG, до THUMB_PX), якщо середовище вміє її зробити. */
   thumb?: Blob | null;
@@ -39,7 +42,8 @@ const THUMB_PX = 320;
 /** Більша сторона копії для показу замість оригіналу: на екрані різкості досить, а важить у ~10 разів менше. */
 export const DISPLAY_PX = 2048;
 
-async function scaledJpeg(bmp: ImageBitmap, maxPx: number, quality: number): Promise<Blob | null> {
+async function scaledJpeg(bmp: ImageBitmap | null, maxPx: number, quality: number): Promise<Blob | null> {
+  if (!bmp) return null;
   try {
     const k = Math.min(1, maxPx / Math.max(bmp.width, bmp.height));
     const c = new OffscreenCanvas(Math.max(1, Math.round(bmp.width * k)), Math.max(1, Math.round(bmp.height * k)));
@@ -94,15 +98,24 @@ export async function readMeta(buf: ArrayBuffer): Promise<ImageMeta> {
   const dto = orig ? str(t.DateTimeOriginal) : str(t.CreateDate);
   const mt = dto?.match(/^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)$/);
   if (mt) {
-    let local = `${mt[1]}-${mt[2]}-${mt[3]}T${mt[4]}:${mt[5]}:${mt[6]}`;
     const subTag = orig ? t.SubSecTimeOriginal : t.SubSecTimeDigitized;
     const sub = str(subTag) ?? (typeof subTag === "number" ? String(subTag) : null);
-    if (sub && /^\d+$/.test(sub)) local += "." + sub.padEnd(6, "0").slice(0, 6);
+    // Частка секунди — до мікросекунд, як timedelta у Python (Date тримає лише мілісекунди:
+    // SubSecTime «0377» — це 0,0377 с); довша за 6 цифр округлюється
+    let us = 0;
+    if (sub && /^\d+$/.test(sub)) us = sub.length <= 6 ? Number(sub.padEnd(6, "0")) : Math.round(Number(sub) / 10 ** (sub.length - 6));
+    const base = new Date(`${mt[1]}-${mt[2]}-${mt[3]}T${mt[4]}:${mt[5]}:${mt[6]}Z`);
+    base.setUTCSeconds(base.getUTCSeconds() + Math.floor(us / 1e6));
+    us %= 1e6;
+    const frac = us ? "." + String(us).padStart(6, "0") : "";
     const off = str(orig ? t.OffsetTimeOriginal : t.OffsetTimeDigitized) ?? str(t.OffsetTime);
-    if (off && /^[+-]\d\d:\d\d$/.test(off)) {
-      const d = new Date(local.slice(0, 23) + off);
-      if (!Number.isNaN(d.getTime())) m.time_utc = isoUtc(d);
-    } else m.local_time_without_offset = local;
+    if (!Number.isNaN(base.getTime())) {
+      if (off && /^[+-]\d\d:\d\d$/.test(off)) {
+        const sign = off[0] === "-" ? -1 : 1;
+        const d = new Date(base.getTime() - sign * (Number(off.slice(1, 3)) * 60 + Number(off.slice(4))) * 60000);
+        m.time_utc = `${isoUtc(d).slice(0, 19)}${frac}+00:00`;
+      } else m.local_time_without_offset = base.toISOString().slice(0, 19) + frac;
+    }
   }
   m.exposure_s = num(t.ExposureTime);
   m.focal_length_mm = num(t.FocalLength);
@@ -127,10 +140,33 @@ export async function readMeta(buf: ArrayBuffer): Promise<ImageMeta> {
   return m;
 }
 
-export async function loadImage(buf: ArrayBuffer, name: string, type: string, withDisplay = false): Promise<LoadedImage> {
+/** Лінійний DNG: яскравість для пошуку зір і JPEG для показу (браузер сам DNG не покаже — копія потрібна завжди). */
+async function loadDng(buf: ArrayBuffer, jxl: JxlLoader): Promise<LoadedImage> {
+  const meta = await readMeta(buf);
+  const im = await loadLinearDng(buf, jxl);
+  let bmp: ImageBitmap | null = null;
+  try {
+    bmp = await createImageBitmap(new ImageData(im.rgba as Uint8ClampedArray<ArrayBuffer>, im.width, im.height));
+  } catch {
+    // Node (check_parity.py) — без ImageData: обійдеться без мініатюр
+  }
+  const thumb = await scaledJpeg(bmp, THUMB_PX, 0.8);
+  const display = await scaledJpeg(bmp, DISPLAY_PX, 0.85);
+  bmp?.close();
+  return { gray: im.gray, rgba: null, width: im.width, height: im.height, kind: "raw-linear", meta, thumb, display };
+}
+
+/** jxl — завантажувач декодера JPEG XL (потрібен лише для DNG з такими плитками). */
+export async function loadImage(buf: ArrayBuffer, name: string, type: string, withDisplay = false,
+  jxl?: JxlLoader): Promise<LoadedImage> {
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "dng") {
+    if (!jxl) throw new Error("Декодер DNG не підключено");
+    return loadDng(buf, jxl);
+  }
   if (RAW_EXTENSIONS.has(ext))
-    throw new Error("RAW і DNG у статичній версії поки не підтримуються. Завантажте JPG, PNG чи HEIC.");
+    throw new UnsupportedImage("Цей RAW браузерна версія не читає: з RAW-файлів вона відкриває лише лінійні DNG " +
+      "(Samsung Expert RAW, Apple ProRAW). Відкрийте його в серверній версії або збережіть кадр як JPG чи PNG.");
   // Розмір — із заголовка, до декодування: завеликий кадр не встигне з'їсти пам'ять
   const size = imageSize(buf);
   if (size) checkPixels(size.width, size.height);
@@ -139,7 +175,7 @@ export async function loadImage(buf: ArrayBuffer, name: string, type: string, wi
   try {
     bmp = await createImageBitmap(new Blob([buf], { type }), { imageOrientation: "from-image" });
   } catch {
-    throw new Error(ext === "heic" || ext === "heif"
+    throw new UnsupportedImage(ext === "heic" || ext === "heif"
       ? "Цей браузер не відкриває HEIC (це вміє Safari). Збережіть фото як JPG."
       : `Браузер не зміг відкрити файл ${name}.`);
   }

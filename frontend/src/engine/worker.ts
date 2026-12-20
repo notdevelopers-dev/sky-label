@@ -1,6 +1,9 @@
 // Web Worker статичної версії: тримає каталог і tetra3 у пам'яті й обробляє кадри поза головним потоком.
 
 import { DataFiles, loadCatalog } from "./catalog";
+import { JxlDecoder } from "./jxl";
+import { UnsupportedImage } from "./limits";
+import jxlUrl from "./jxl.wasm?url";
 import { process, reobserve, type Engine, type Params } from "./pipeline";
 import { Tetra3 } from "./tetra3";
 import wasmUrl from "./tetra3.wasm?url";
@@ -34,7 +37,7 @@ function init(base: string): Promise<Engine> {
       loadCatalog(files),
       Tetra3.load(wasmUrl, () => files.fetch("tetra3.db"), files.tetra3Version),
     ]);
-    return { catalog, lines, tetra3, fovRange: files.tetra3Fov };
+    return { catalog, lines, tetra3, fovRange: files.tetra3Fov, jxl: () => JxlDecoder.load(jxlUrl) };
   })();
   engine.catch(() => (engine = null)); // наступна спроба — з нуля
   return engine;
@@ -73,7 +76,7 @@ self.onmessage = async (ev: MessageEvent<Request>) => {
     let error = (e as Error).message ?? String(e);
     if (e instanceof WebAssembly.RuntimeError) error = `Збій розв'язувача tetra3 (${error}). Обробник перезапущено, спробуйте ще раз.`;
     else if (oom) error = `Забракло пам'яті (${error}). Спробуйте менший кадр.`;
-    else console.error(e); // стек — у консоль: це, найімовірніше, вада
+    else if (!(e instanceof UnsupportedImage)) console.error(e); // стек — у консоль: це, найімовірніше, вада
     (self as unknown as Worker).postMessage({ seq: msg.seq, ok: false, error, fatal } satisfies Reply);
   }
 };

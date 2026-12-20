@@ -4,7 +4,10 @@
 а й те, що він не розійшовся зі своїм Python-двійником.
 
 - sky.json — sky.bodies (de421), sky.star_altaz і sky.horizontal для кількох моментів і місць;
-- exif_*.jpg + exif.json — крихітні JPEG з різним EXIF і що з них читає ingest.read_meta.
+- exif_*.jpg + exif.json — крихітні JPEG з різним EXIF і що з них читає ingest.read_meta;
+- dng/*.dng + dng.json — крихітні лінійні DNG (усі підтримані стиснення, повороти, обрізання)
+  і що з них роблять ingest.load_image (gray, прев'ю) та read_meta; dng/cfa.dng — мозаїка Баєра;
+  dng/restart.ljp — lossless JPEG з інтервалами перезапуску (liblj92 їх не читає, еталон — самі відліки).
 
 Перегенерувати (потрібні залежності сервера, каталог не потрібен):
     python frontend/tests/fixtures/make_fixtures.py
@@ -12,6 +15,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import sys
 from datetime import datetime, timezone
@@ -23,7 +27,9 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[2]))
+sys.path.insert(0, str(HERE.parents[2] / "scripts"))
 
+import make_dng  # noqa: E402
 from sky_label import ingest, sky  # noqa: E402
 
 W, H = 4000, 3000
@@ -108,6 +114,11 @@ def exif_fixtures() -> dict:
         # Без DateTimeOriginal: береться DateTimeDigitized зі своїм поясом, а не новіший DateTime
         "exif_digitized.jpg": {"exif": {0x0132: "2025:06:01 12:00:00"},
                                "ifd": {0x9004: "2025:04:19 21:54:31", 0x9012: "+03:00", 0x9292: "5"}, "gps": {}},
+        # Частки секунди з провідним нулем (Samsung: «0377» = 0,0377 с — точніше за мілісекунду)
+        "exif_subsec.jpg": {"exif": {}, "ifd": {0x9003: "2024:11:01 22:26:27", 0x9011: "+02:00", 0x9291: "0377"}, "gps": {}},
+        # Без поясу: нульова частка не дописується, а 7 цифр округлюються до мікросекунд з переносом у секунди
+        "exif_subsec_local.jpg": {"exif": {}, "ifd": {0x9003: "2025:04:19 23:59:59", 0x9291: "9999996"}, "gps": {}},
+        "exif_subsec_zero.jpg": {"exif": {}, "ifd": {0x9003: "2025:04:19 23:54:31", 0x9291: "0"}, "gps": {}},
         # Без EXIF узагалі
         "exif_none.jpg": None,
     }
@@ -141,10 +152,69 @@ def size_fixtures() -> None:
     pillow_heif.from_pillow(im).save(HERE / "size_64x48.heic", quality=30)
 
 
+def dng_frame(w: int = 37, h: int = 29, bits: int = 12, channels: int = 3) -> np.ndarray:
+    """Кадр «неба» в цілих відліках сенсора: фон, шум, кілька зір; зелений канал найсильніший."""
+    rng = np.random.default_rng(7)
+    y, x = np.mgrid[0:h, 0:w]
+    sky_ = 300 + rng.normal(0, 15, (h, w))
+    for sx, sy, amp in [(5, 6, 3000), (30, 4, 1200), (18, 15, 2500), (9, 24, 600), (33, 25, 3400), (22, 9, 200)]:
+        sky_ += amp * np.exp(-((x - sx) ** 2 + (y - sy) ** 2) / 2.2)
+    gains = [0.6, 1.0, 0.8][:channels] if channels == 3 else [1.0]
+    a = np.stack([sky_ * g for g in gains], axis=2)
+    return np.clip(np.round(a), 0, 2 ** bits - 1).astype(np.uint16)
+
+
+DNG_CASES = {
+    # назва: параметри make_dng.write_linear_dng
+    "none_strips_be": dict(compression="none", tile=None, big_endian=True, orientation=3, rational_levels=True,
+                           black=[60, 64, 68], white=4095, neutral=[0.55, 1.0, 0.72], crop=((1, 2), (34, 25))),
+    "deflate_tiles": dict(compression="deflate", tile=16, orientation=6, black=[64, 64, 64], white=4095,
+                          neutral=[0.55, 1.0, 0.72]),
+    "ljpeg_flat": dict(compression="ljpeg", tile=16, black=[64], white=4095),
+    "ljpeg3_tiles": dict(compression="ljpeg3", tile=16, orientation=8, black=[64, 64, 64], white=4095,
+                         neutral=[0.55, 1.0, 0.72], crop=((2, 0), (33, 29))),
+    "jxl_tiles": dict(compression="jxl", tile=16, orientation=5, black=[64, 64, 64], white=4095,
+                      neutral=[0.55, 1.0, 0.72], crop=((1, 1), (35, 27))),
+    "jxl_lossy": dict(compression="jxl-lossy", tile=16, black=[64, 64, 64], white=4095, neutral=[0.55, 1.0, 0.72]),
+    # Як Samsung Expert RAW: кадр в IFD0 однією смугою JPEG XL, мініатюра в SubIFD
+    "jxl_samsung": dict(compression="jxl", tile=None, strip_rows=1000, main_in_ifd0=True, orientation=6,
+                        black=[0] * 12, white=4095, neutral=[0.46, 1.0, 0.69]),
+    "jxl_gray_strips": dict(compression="jxl", tile=None, orientation=2, black=[64], white=4095, channels=1),
+    "no_levels": dict(compression="none", tile=16, orientation=7, crop=((2.5, 1.5), (31.5, 24.5))),
+}
+
+
+def dng_fixtures() -> dict:
+    """Лінійні DNG і що з них читає сервер: gray (float32) і прев'ю (RGB) у base64."""
+    d = HERE / "dng"
+    d.mkdir(exist_ok=True)
+    expected = {}
+    for name, spec in DNG_CASES.items():
+        spec = dict(spec)
+        img = dng_frame(channels=spec.pop("channels", 3))
+        exif = dict(time_local="2025:04:19 23:00:00", offset="+02:00", gps=(49.8397, 24.0297, 300), focal35=24) \
+            if name == "jxl_tiles" else None
+        path = d / f"{name}.dng"
+        make_dng.write_linear_dng(path, img, bits=12, exif=exif, **spec)
+        im = ingest.load_image(path)
+        expected[name] = {
+            "kind": im.kind, "width": im.gray.shape[1], "height": im.gray.shape[0],
+            "gray": base64.b64encode(im.gray.astype("<f4").tobytes()).decode(),
+            "preview": base64.b64encode(im.preview.tobytes()).decode(),
+            "meta": im.meta.to_dict(),
+        }
+    make_dng.write_cfa_dng(d / "cfa.dng")
+    rst = dng_frame(24, 16, channels=1)
+    (d / "restart.ljp").write_bytes(make_dng.ljpeg_encode(rst, 12, predictor=4, restart_rows=4))
+    expected["restart.ljp"] = {"width": 24, "height": 16, "data": base64.b64encode(rst.astype("<u2").tobytes()).decode()}
+    return expected
+
+
 def main() -> None:
     (HERE / "sky.json").write_text(json.dumps(sky_reference(), separators=(",", ":")), encoding="utf-8")
     (HERE / "exif.json").write_text(json.dumps(exif_fixtures(), indent=1, ensure_ascii=False), encoding="utf-8")
     size_fixtures()
+    (HERE / "dng.json").write_text(json.dumps(dng_fixtures(), indent=1, ensure_ascii=False), encoding="utf-8")
     for p in sorted(HERE.iterdir()):
         if p.suffix in (".json", ".jpg"):
             print(f"{p.name}: {p.stat().st_size} Б")

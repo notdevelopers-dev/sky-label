@@ -5,6 +5,7 @@ import type { Result } from "../api";
 import { J2000_YEAR, type ConstellationLines, type StarCatalog } from "./catalog";
 import { detect, type Detection } from "./detect";
 import { DEFAULT_LOCATION, inEphemeris, isoUtc, type Params } from "./common";
+import type { JxlLoader } from "./dng";
 import { loadImage, type ImageMeta, type LoadedImage } from "./ingest";
 import { PointGrid } from "./linalg";
 import { starsInFrame } from "./projection";
@@ -22,6 +23,8 @@ export interface Engine {
   tetra3: Tetra3;
   /** Поле зору бази tetra3 (manifest.json); без нього перебираються всі поля. */
   fovRange?: [number, number];
+  /** Декодер JPEG XL для лінійних DNG (завантажується лише тоді, коли він знадобився). */
+  jxl?: JxlLoader;
 }
 
 type Observation = Result["observation"];
@@ -71,7 +74,7 @@ export async function process(engine: Engine, buf: ArrayBuffer, name: string, ty
     timings[key] = (now - t0) / 1000;
     t0 = now;
   };
-  const im = await loadImage(buf, name, type, images?.display ?? false);
+  const im = await loadImage(buf, name, type, images?.display ?? false, engine.jxl);
   lap("load_s");
   images?.done(im.thumb ?? null, im.display ?? null);
   im.thumb = im.display = null;
@@ -96,7 +99,8 @@ export function processImage(engine: Engine, im: LoadedImage, p: Params, timings
   };
   observation.warnings = observationWarnings(observation);
   t0 = performance.now();
-  const dets = detect(im.gray, im.width, im.height, im.rgba);
+  // Кольорові точки (підписи, вогні) відкидаються лише на звичайних фото, як stars.detect(rgb=…) у Python
+  const dets = detect(im.gray, im.width, im.height, im.kind === "raster" ? im.rgba : null);
   lap("detect_s");
   const W = im.width, H = im.height;
 

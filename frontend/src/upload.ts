@@ -12,7 +12,7 @@ import { $, h, num } from "./util";
 const TOUCH = matchMedia("(hover: none) and (pointer: coarse)").matches;
 const DZ_TITLE = TOUCH ? "Виберіть фото неба" : "Перетягніть фото неба";
 const SUPPORTED = (TOUCH ? "з галереї чи файлів · " : "або натисніть, щоб вибрати · ") +
-  (STATIC ? "JPG, PNG, WebP; HEIC — у Safari" : "JPG, PNG, HEIC, RAW/DNG");
+  (STATIC ? "JPG, PNG, WebP, DNG; HEIC — у Safari" : "JPG, PNG, HEIC, RAW/DNG");
 
 let onUploaded: (job: Job) => void = () => {};
 let health: () => Health | null = () => null;

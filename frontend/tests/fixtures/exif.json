@@ -64,6 +64,45 @@
   "gps_lon": null,
   "gps_elevation_m": null
  },
+ "exif_subsec.jpg": {
+  "time_utc": "2024-11-01T20:26:27.037700+00:00",
+  "local_time_without_offset": null,
+  "exposure_s": null,
+  "focal_length_mm": null,
+  "focal_length_35mm": null,
+  "iso": null,
+  "make": null,
+  "model": null,
+  "gps_lat": null,
+  "gps_lon": null,
+  "gps_elevation_m": null
+ },
+ "exif_subsec_local.jpg": {
+  "time_utc": null,
+  "local_time_without_offset": "2025-04-20T00:00:00",
+  "exposure_s": null,
+  "focal_length_mm": null,
+  "focal_length_35mm": null,
+  "iso": null,
+  "make": null,
+  "model": null,
+  "gps_lat": null,
+  "gps_lon": null,
+  "gps_elevation_m": null
+ },
+ "exif_subsec_zero.jpg": {
+  "time_utc": null,
+  "local_time_without_offset": "2025-04-19T23:54:31",
+  "exposure_s": null,
+  "focal_length_mm": null,
+  "focal_length_35mm": null,
+  "iso": null,
+  "make": null,
+  "model": null,
+  "gps_lat": null,
+  "gps_lon": null,
+  "gps_elevation_m": null
+ },
  "exif_none.jpg": {
   "time_utc": null,
   "local_time_without_offset": null,

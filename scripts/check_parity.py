@@ -1,12 +1,13 @@
 """Порівнює result.json сервера (Python) і статичної версії (TS-рушій у Node) на тих самих фото.
 
 Кожне фото обробляє sky_label.pipeline.process, а потім frontend/scripts/process-file.mts — з тими
-самими пікселями (їх декодує PIL, як на сервері) і тими самими параметрами. Порівнюються
+самими пікселями (їх декодує PIL, як на сервері) і тими самими параметрами. Лінійні DNG TS-рушій
+декодує сам (dng.ts, jxl.wasm), тож для них звіряється й читання файлу. Порівнюються
 розв'язок, зорі, тіла Сонячної системи, горизонт, лінії сузір'їв, знахідки й попередження;
 допуски — у константах нижче. Код виходу 1, якщо щось розходиться.
 
-Фото: кілька синтетичних кадрів (з EXIF і без) і, якщо задано PARITY_PHOTOS, усі JPG/PNG
-з цієї теки. Параметри для фото можна покласти поруч у <фото>.json, напр. {"time": "…", "lat": 49.8}.
+Фото: кілька синтетичних кадрів (з EXIF і без, JPG/PNG і DNG) і, якщо задано PARITY_PHOTOS,
+усі JPG/PNG/DNG з цієї теки. Параметри для фото можна покласти поруч у <фото>.json, напр. {"time": "…", "lat": 49.8}.
 PARITY_DUMP=<тека> зберігає обидва результати кожного фото для розбору.
 
     ASTRO_CATALOG_DIR=./catalog python scripts/check_parity.py
@@ -37,6 +38,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "scripts"))
 import check_accuracy as ca  # noqa: E402
+import make_dng  # noqa: E402
 from sky_label import catalog, config, pipeline  # noqa: E402
 from sky_label.server import _parse_params  # noqa: E402
 
@@ -118,6 +120,32 @@ def synthetic(tmp: Path) -> list[tuple[str, Path, dict]]:
         else:
             im.save(path, "PNG")
         out.append((name, path, params))
+
+    # Лінійні DNG: як Samsung Expert RAW (кадр у IFD0, одна смуга JPEG XL, поворот 6) і як ProRAW
+    # (плитки lossless JPEG, кадр у SubIFD, обрізання, рівні чорного й білого)
+    dng_cases = [
+        ("DNG: JPEG XL одною смугою, поворот 6", "wavy",
+         dict(compression="jxl", tile=None, strip_rows=1 << 16, orientation=6, main_in_ifd0=True),
+         dict(time_local="2025:04:19 23:00:00", offset="+02:00", gps=(49.8397, 24.0297, 300), focal35=24), {}),
+        ("DNG: lossless JPEG плитками, обрізання", "barrel",
+         dict(compression="ljpeg", tile=256, bits=12, black=[256, 256, 256], white=4095, crop=((8, 6), (2980, 3986))),
+         # Підказка поля потрібна: без неї на цьому кадрі 59×74° tetra3rs і tetra3 (WASM) дають різні грубі
+         # початкові розв'язки, і уточнення розходяться (див. IDEAS.md) — а тут перевіряється читання DNG
+         None, {"time": "2025-04-19T22:10:00+00:00", "lat": "-33.92", "lon": "18.42", "fov_deg": "58.6"}),
+    ]
+    gains = np.array([0.55, 1.0, 0.75])
+    for name, kind, spec, exif, params in dng_cases:
+        g = ca.render(ca.make_truth(kind), cat, ra, dec, 6.5)  # 0…255, як 8-бітний кадр
+        bits = spec.pop("bits", 16)
+        black = spec.get("black", [0])[0]
+        top = 2 ** bits - 1
+        lin = black + g[:, :, None] / 255 * (top - black) * gains
+        img = np.clip(np.round(lin), 0, top).astype(np.uint16)
+        if spec.get("orientation") == 6:
+            img = np.ascontiguousarray(np.rot90(img, 1))  # сенсор «лежить»; Orientation = 6 повертає назад
+        path = tmp / f"{kind}-{spec['compression']}.dng"
+        make_dng.write_linear_dng(path, img, bits=bits, neutral=list(gains), exif=exif, **spec)
+        out.append((name, path, params))
     return out
 
 
@@ -127,7 +155,7 @@ def user_photos() -> list[tuple[str, Path, dict]]:
         return []
     out = []
     for p in sorted(Path(d).expanduser().iterdir()):
-        if p.suffix.lower() in (".jpg", ".jpeg", ".png"):
+        if p.suffix.lower() in (".jpg", ".jpeg", ".png", ".dng"):
             side = p.with_name(p.name + ".json")
             params = json.loads(side.read_text()) if side.exists() else {}
             out.append((p.name, p, {k: str(v) for k, v in params.items()}))
@@ -146,10 +174,13 @@ def run_python(path: Path, params: dict, tmp: Path) -> dict:
 
 
 def run_ts(path: Path, params: dict, tmp: Path) -> dict:
-    with Image.open(path) as im:
-        rgb = np.asarray(ImageOps.exif_transpose(im).convert("RGB"))
-    (tmp / "frame.rgb").write_bytes(np.ascontiguousarray(rgb).tobytes())
-    job = {"file": str(path), "rgb": str(tmp / "frame.rgb"), "W": rgb.shape[1], "H": rgb.shape[0], "params": params}
+    if path.suffix.lower() == ".dng":
+        job = {"file": str(path), "params": params}
+    else:
+        with Image.open(path) as im:
+            rgb = np.asarray(ImageOps.exif_transpose(im).convert("RGB"))
+        (tmp / "frame.rgb").write_bytes(np.ascontiguousarray(rgb).tobytes())
+        job = {"file": str(path), "rgb": str(tmp / "frame.rgb"), "W": rgb.shape[1], "H": rgb.shape[0], "params": params}
     (tmp / "job.json").write_text(json.dumps(job))
     subprocess.run(["npx", "tsx", "scripts/process-file.mts", str(tmp / "job.json"), str(tmp / "out.json")],
                    check=True, cwd=ROOT / "frontend")

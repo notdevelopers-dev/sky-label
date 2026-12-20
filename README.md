@@ -61,7 +61,7 @@ ASTRO_CATALOG_DIR=./catalog python -m sky_label.cli photo.dng --out result.json 
 
 Тести без каталогу й мережі (геометрія, підгонка дисторсії, вибір місця, параметри API): `pip install -r requirements-dev.txt && python -m pytest`.
 
-Тести TS-рушія статичної версії: `cd frontend && npm test`; e2e у Chromium — `npm run test:e2e` (див. `frontend/tests/e2e/static.e2e.ts`). Перевірка, що сервер і статична версія дають той самий `result.json`: `ASTRO_CATALOG_DIR=./catalog python scripts/check_parity.py` (`PARITY_PHOTOS=<тека>` — ще й на своїх фото). Усе це, разом із перевіркою точності, запускає CI (`.github/workflows/ci.yml`) на кожен push.
+Тести TS-рушія статичної версії: `cd frontend && npm test`; e2e у Chromium — `npm run test:e2e` (див. `frontend/tests/e2e/static.e2e.ts`). Перевірка, що сервер і статична версія дають той самий `result.json`: `ASTRO_CATALOG_DIR=./catalog python scripts/check_parity.py` (`PARITY_PHOTOS=<тека>` — ще й на своїх фото: JPG, PNG і DNG; лінійні DNG TS-рушій декодує сам, тож звіряється й читання файлу). Усе це, разом із перевіркою точності, запускає CI (`.github/workflows/ci.yml`) на кожен push.
 
 Перевірка точності після змін у пошуку зір чи уточненні: `ASTRO_CATALOG_DIR=./catalog python scripts/check_accuracy.py` (синтетичні кадри з відомою «правдою»: без дисторсії, бочка, «хвиляста» дисторсія телефона, вузьке поле; зорі по всьому кадру, лише в половині чи чверті, лише яскраві; похибка рахується по всьому кадру, зокрема там, де зір немає; код 1, якщо щось поза порогами).
 
@@ -89,8 +89,8 @@ python scripts/prepare_web_data.py --catalog ./catalog            # дані д�
 
   Великі файли лежать уже стиснутими (`.gz`) і розпаковуються в браузері, тож розмір не залежить від того, чи стискає хостинг двійкові файли. Дані зберігаються в Cache Storage, а не лише в HTTP-кеші: 23-мегабайтну базу браузер міг би не зберегти чи витіснити першою. Сам кадр мережею не передається взагалі.
 - Обмеження споживання (`frontend/src/engine/limits.ts`):
-  - файл — до 100 МБ;
-  - кадр — до 12–100 Мп залежно від пам'яті пристрою (`navigator.deviceMemory`; де браузер її не повідомляє — 50 Мп). Розмір читається із заголовка JPEG/PNG/WebP до декодування, тож завеликий кадр відхиляється одразу. Пошук зір тримає ~16 байтів на піксель: 12 Мп — ~200 МБ, 48 Мп — ~800 МБ;
+  - файл — до 150 МБ;
+  - кадр — до 12–100 Мп залежно від пам'яті пристрою (`navigator.deviceMemory`; де браузер її не повідомляє — 50 Мп). Розмір читається із заголовка JPEG/PNG/WebP чи DNG до декодування, тож завеликий кадр відхиляється одразу. Пошук зір тримає ~16 байтів на піксель: 12 Мп — ~200 МБ, 48 Мп — ~800 МБ. Декодер JPEG XL для DNG бере ще ~27 байтів на піксель (12 Мп — ~330 МБ) і віддає їх одразу після читання файлу;
   - обробка одного кадру — до 3 хв, далі обробник зупиняється;
   - кадри обробляються по одному в окремому потоці (Web Worker), сторінка не підвисає;
   - через 2 хв без роботи обробник закривається й віддає пам'ять (база tetra3 і каталог — ~30 МБ, плюс буфери останнього кадру); наступний кадр піднімає його з кешу за ~1–2 с;
@@ -102,10 +102,10 @@ python scripts/prepare_web_data.py --catalog ./catalog            # дані д�
   - версія бази tetra3 звіряється з розв'язувачем ще до її завантаження;
   - діє суворий Content-Security-Policy: сторінка не може звертатися нікуди, крім свого сайту.
 - Сторінка прямо каже користувачу, що обробка локальна: напис на стартовому екрані, значок «на пристрої» в заголовку, підказки під кнопкою завантаження й на екрані обробки, розділ у довідці з межами для цього пристрою.
-- Обробка кадру 12 Мп у Chromium на ПК: ~3 с від вибору файлу до показу результату. Зміна часу чи місця — ~1 с.
-- Рушій (`frontend/src/engine`) — порт конвеєра з Python на TypeScript, а tetra3 — та сама бібліотека, зібрана у WebAssembly (`wasm/tetra3-web`, збірка `./build.sh`, потрібні Rust і `rustup target add wasm32-wasip1`; готовий `frontend/src/engine/tetra3.wasm` лежить у репозиторії). На синтетичних кадрах `check_accuracy.py` результати збігаються з Python до 0,01 px: перевірка — `ASTRO_CATALOG_DIR=./catalog python scripts/check_accuracy_web.py`.
+- Обробка кадру 12 Мп у Chromium на ПК: ~3 с від вибору файлу до показу результату, DNG із Samsung Expert RAW — ~5 с. Зміна часу чи місця — ~1 с.
+- Рушій (`frontend/src/engine`) — порт конвеєра з Python на TypeScript, а tetra3 — та сама бібліотека, зібрана у WebAssembly (`wasm/tetra3-web`, збірка `./build.sh`, потрібен rustup — закріплений toolchain і ціль він ставить сам; готовий `frontend/src/engine/tetra3.wasm` лежить у репозиторії). Плитки JPEG XL у DNG декодує [jxl-oxide](https://github.com/tirr-c/jxl-oxide), теж у WebAssembly (`wasm/jxl-web`, `frontend/src/engine/jxl.wasm`, ~0,55 МБ gzip): він вантажиться лише тоді, коли відкрили такий DNG. На синтетичних кадрах `check_accuracy.py` результати збігаються з Python до 0,01 px: перевірка — `ASTRO_CATALOG_DIR=./catalog python scripts/check_accuracy_web.py`.
 - Відмінності від сервера:
-  - лише JPG, PNG, WebP, AVIF (HEIC — лише в Safari); RAW і DNG поки не читаються;
+  - JPG, PNG, WebP, AVIF (HEIC — лише в Safari) і лінійні DNG: Samsung Expert RAW (JPEG XL), Apple ProRAW і Adobe DNG Converter (lossless JPEG), а також без стиснення чи з Deflate. Яскравість із DNG збігається з серверною до біта. DNG з мозаїкою Баєра (Google Pixel, режим «Про» більшості Android) та інші RAW (CR2, NEF, ARW…) читає лише сервер: для них потрібне дебаєризування LibRaw;
   - менша база tetra3: поле зору 10–90°, а не 5–90°;
   - немає запасного розв'язувача astrometry.net;
   - ефемерида — [astronomy-engine](https://github.com/cosinekitty/astronomy) замість de421: планети до 7–16″, Місяць до 18″ від de421; висоти зір без річної аберації (до ~20″);
@@ -227,4 +227,4 @@ Vite + TypeScript без фреймворків (`frontend/`), усе працю
 
 Код проєкту — під ліцензією MIT (див. [LICENSE](LICENSE)). Похідні файли даних (каталог зір і назви, `tetra3.db`) поширюються на умовах їхніх джерел: CC BY-SA 4.0 і CC BY-SA 3.0 IGO.
 
-На сторінці ці відомості — у довідці, розділ «Дані й ліцензії» (посилання є й на стартовому екрані), а повні тексти — у `licenses.txt` поруч із ресурсами (`/static/licenses.txt` на сервері, `licenses.txt` у статичній версії). Його збирає `frontend/scripts/licenses.mjs` з `frontend/licenses/data.txt` (дані), `LICENSE`, файлів ліцензій не-dev пакетів npm (якщо в пакеті файлу немає — з `frontend/licenses/npm/<пакет>.txt`, інакше збірка падає) і, для статичної версії, `frontend/src/engine/tetra3.licenses.txt` — ліцензій коду Rust у WebAssembly, який пише `wasm/tetra3-web/licenses.py` (його запускає `build.sh`; CI перевіряє, що файл актуальний).
+На сторінці ці відомості — у довідці, розділ «Дані й ліцензії» (посилання є й на стартовому екрані), а повні тексти — у `licenses.txt` поруч із ресурсами (`/static/licenses.txt` на сервері, `licenses.txt` у статичній версії). Його збирає `frontend/scripts/licenses.mjs` з `frontend/licenses/data.txt` (дані), `LICENSE`, файлів ліцензій не-dev пакетів npm (якщо в пакеті файлу немає — з `frontend/licenses/npm/<пакет>.txt`, інакше збірка падає) і, для статичної версії, `frontend/src/engine/tetra3.licenses.txt` та `jxl.licenses.txt` — ліцензій коду Rust у WebAssembly, які пише `wasm/licenses.py` (його запускає `build.sh` кожного модуля; якщо в крейті немає файлу ліцензії, текст береться з `wasm/licenses/<крейт>.txt`; CI перевіряє, що файли актуальні).
