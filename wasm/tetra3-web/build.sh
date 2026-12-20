@@ -10,3 +10,5 @@ export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }--remap-path-prefix=$CARGO_HOME=/carg
 cargo build --release --target wasm32-wasip1
 cp target/wasm32-wasip1/release/tetra3_web.wasm ../../frontend/src/engine/tetra3.wasm
 ls -l ../../frontend/src/engine/tetra3.wasm
+# Ліцензії Rust-коду, що потрапив у модуль (входять у licenses.txt статичної збірки)
+python3 licenses.py

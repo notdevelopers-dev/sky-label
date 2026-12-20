@@ -117,8 +117,8 @@ jobs:
             wasm/tetra3-web/target
           key: wasm-${{ hashFiles('wasm/tetra3-web/Cargo.lock', 'wasm/tetra3-web/rust-toolchain.toml') }}
       - run: wasm/tetra3-web/build.sh
-      - name: Зібраний файл збігається із закоміченим
-        run: git diff --exit-code --stat frontend/src/engine/tetra3.wasm
+      - name: Зібраний файл і список ліцензій збігаються із закоміченими
+        run: git diff --exit-code --stat frontend/src/engine/tetra3.wasm frontend/src/engine/tetra3.licenses.txt
 
   deploy:
     name: Розгортання на GitHub Pages

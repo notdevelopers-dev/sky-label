@@ -109,10 +109,16 @@ def main() -> None:
           f"{size:.1f} МБ ({time.time() - t:.1f} с)")
 
     (args.out / "SOURCES.txt").write_text(
-        "stars.bin, names.json — HYG Database v4.1 (David Nash, astronexus), CC BY-SA 4.0\n"
+        "stars.bin, names.json — з HYG Database v4.1 (David Nash, astronexus), CC BY-SA 4.0\n"
+        "  https://creativecommons.org/licenses/by-sa/4.0/\n"
+        "  Змінено: лише зорі до 8m і потрібні поля, власний формат. Поширюються на умовах CC BY-SA 4.0.\n"
         "constellations.json — лінії сузір'їв з d3-celestial, (c) 2015 Olaf Frohn, BSD 3-Clause "
         "(див. LICENSE-d3-celestial.txt)\n"
-        "tetra3.db — згенеровано tetra3rs з каталогу Gaia DR3 (пакет gaia-catalog)\n",
+        "  Змінено: вершини прив'язано до зір HYG.\n"
+        "tetra3.db — згенеровано tetra3rs з каталогів Gaia DR3 (ESA/Gaia/DPAC, CC BY-SA 3.0 IGO) і\n"
+        "  Hipparcos 2 (ESA), пакет gaia-catalog. https://creativecommons.org/licenses/by-sa/3.0/igo/\n"
+        "  Поширюється на умовах CC BY-SA 3.0 IGO.\n"
+        "Повні тексти й подяка ESA — licenses.txt поруч із сайтом.\n",
         encoding="utf-8",
     )
     write_manifest(args.out, version, n)

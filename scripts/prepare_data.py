@@ -37,7 +37,8 @@ LINES_URL = (
     "https://raw.githubusercontent.com/ofrohn/d3-celestial/"
     f"{D3C_COMMIT}/data/constellations.lines.json"
 )
-# BSD 3-Clause вимагає поширювати текст ліцензії разом із даними
+# BSD 3-Clause вимагає поширювати текст ліцензії разом із даними (той самий текст — у
+# frontend/licenses/data.txt; tests/test_licenses.py стежить, щоб вони не розійшлися)
 D3C_LICENSE = """\
 Copyright (c) 2015, Olaf Frohn
 All rights reserved.
@@ -178,7 +179,9 @@ def main() -> None:
         "constellations.npz — лінії сузір'їв з d3-celestial, (c) 2015 Olaf Frohn, BSD 3-Clause "
         "(див. LICENSE-d3-celestial.txt)\n"
         f"  {LINES_URL}\n"
-        "tetra3.db — згенеровано tetra3rs з каталогу Gaia DR3 (пакет gaia-catalog)\n",
+        "tetra3.db — згенеровано tetra3rs з каталогів Gaia DR3 (ESA/Gaia/DPAC, CC BY-SA 3.0 IGO) і "
+        "Hipparcos 2 (ESA), пакет gaia-catalog\n"
+        "Повні тексти й подяка ESA — frontend/licenses/data.txt (на сторінці — /static/licenses.txt)\n",
         encoding="utf-8",
     )
 

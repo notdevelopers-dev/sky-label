@@ -10,6 +10,7 @@ import "./styles/overlays.css";
 import "./styles/responsive.css";
 
 import { api, STATIC, type Health, type Job } from "./api";
+import { addCredits } from "./credits";
 import { renderJobList } from "./jobList";
 import { help, initLayout, narrow, setPanel, setSide, toggleFullscreen, toggleNight, ui, viewerButtons } from "./layout";
 import { ResultPanel } from "./panels";
@@ -178,6 +179,7 @@ startStarfield($<HTMLCanvasElement>("#starfield"));
 const missing = STATIC ? missingFeatures() : [];
 if (missing.length) show(unsupportedScreen(missing, MIN_BROWSERS));
 else start();
+addCredits(); // останнім: після розділів статичної версії, перед кнопкою «Зрозуміло»
 
 function start() {
   initUpload({

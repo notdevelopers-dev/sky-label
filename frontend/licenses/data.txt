@@ -1,0 +1,56 @@
+ДАНІ
+====
+
+Файли даних цього сайту (каталог зір, назви, база розпізнавання tetra3) — похідні від даних,
+перелічених нижче, і поширюються на тих самих умовах (ShareAlike): stars.bin і names.json —
+CC BY-SA 4.0, tetra3.db — CC BY-SA 3.0 IGO. Код SkyLabel — під ліцензією MIT (див. нижче);
+на код ці умови не поширюються.
+
+Автори даних не пов'язані з SkyLabel і не схвалювали його.
+
+
+== Каталог зір: HYG Database v4.1 ==
+Автор: David Nash (astronexus) — https://github.com/astronexus/HYG-Database
+Ліцензія: CC BY-SA 4.0 — https://creativecommons.org/licenses/by-sa/4.0/
+HYG зведено з каталогів Hipparcos, Yale Bright Star і Gliese з власними назвами зір МАС.
+Змінено: лише зорі до 8-ї величини й потрібні поля; двійковий формат stars.bin і назви
+names.json (статична версія), stars.npz (сервер).
+
+
+== Каталог Gaia DR3 і Hipparcos 2 (база розпізнавання tetra3) ==
+Gaia DR3: ESA/Gaia/DPAC — https://www.cosmos.esa.int/web/gaia/dr3
+Ліцензія: CC BY-SA 3.0 IGO — https://creativecommons.org/licenses/by-sa/3.0/igo/
+Hipparcos 2: ESA — https://www.cosmos.esa.int/web/hipparcos (для найяскравіших зір;
+вільно доступний для наукового використання).
+Отримано через пакет gaia-catalog (MIT) — https://pypi.org/project/gaia-catalog/
+Змінено: tetra3rs будує з каталогу базу шаблонів зоряних груп tetra3.db (лише яскраві зорі).
+
+Подяка, якої просить ESA (оригінал):
+This work has made use of data from the European Space Agency (ESA) mission Gaia
+(https://www.cosmos.esa.int/gaia), processed by the Gaia Data Processing and Analysis
+Consortium (DPAC, https://www.cosmos.esa.int/web/gaia/dpac/consortium). Funding for the DPAC
+has been provided by national institutions, in particular the institutions participating in
+the Gaia Multilateral Agreement.
+
+
+== Лінії сузір'їв: d3-celestial ==
+Автор: Olaf Frohn — https://github.com/ofrohn/d3-celestial
+Ліцензія: BSD 3-Clause (текст нижче)
+Змінено: кожна вершина прив'язана до зорі HYG, лінії зберігаються як пари номерів зір.
+
+Copyright (c) 2015, Olaf Frohn
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+
+== Ефемерида (лише серверна версія): JPL DE421 ==
+NASA/JPL, через пакет skyfield-data (MIT) — https://github.com/brunobord/skyfield-data

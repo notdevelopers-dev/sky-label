@@ -45,6 +45,8 @@ COPY --from=web /usr/local/bin/node /usr/local/bin/node
 COPY --from=web /app/frontend/ frontend/
 
 COPY sky_label/ sky_label/
+# Збірка фронтенду кладе текст ліцензії проєкту в licenses.txt (scripts/licenses.mjs)
+COPY LICENSE ./
 
 RUN useradd --system --uid 10001 --create-home app \
  && mkdir -p /data /app/web \

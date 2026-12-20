@@ -20,6 +20,13 @@
 .help dl { display: grid; grid-template-columns: auto 1fr; gap: 6px 16px; margin: 14px 0 18px; }
 .help dt { font-family: var(--mono); background: var(--surface-2); border: 1px solid var(--line); border-radius: 6px; padding: 0 8px; text-align: center; }
 .help dd { margin: 0; color: #cbd5e1; }
+.help { max-width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow-y: auto; }
+.help h2 { margin: 18px 0 8px; font-size: 17px; }
+.help h2:first-child { margin-top: 0; }
+.credits { margin: 0 0 10px; padding-left: 18px; color: #cbd5e1; font-size: 13px; line-height: 1.5; }
+.credits li + li { margin-top: 6px; }
+.credits-note { color: var(--muted); font-size: 13px; line-height: 1.5; }
+.credits-link { font-size: 12px; }
 
 ::-webkit-scrollbar { width: 8px; height: 8px; }
 ::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.25); border-radius: 8px; }

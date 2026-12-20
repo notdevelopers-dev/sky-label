@@ -1,6 +1,7 @@
 // Екрани головної області, крім результату: вітання, обробка, помилка, «не знайдено».
 
 import { STATIC, type Job } from "./api";
+import { openCredits } from "./credits";
 import { pickAndUpload } from "./upload";
 import { $, duration, h, icon } from "./util";
 
@@ -27,6 +28,8 @@ export function welcomeScreen(doneCount: number): HTMLElement {
     doneCount
       ? h("p.muted", {}, `Уже розпізнано кадрів: ${doneCount}. Виберіть будь-який ліворуч.`)
       : STATIC ? null : h("p.muted", {}, "Усе працює локально й офлайн: фото нікуди не відправляються."),
+    h("p.muted.credits-link", {}, "Каталоги HYG і Gaia, лінії d3-celestial — ",
+      h("button.link", { onclick: openCredits }, "дані й ліцензії")),
   );
 }
 

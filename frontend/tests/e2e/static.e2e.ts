@@ -137,6 +137,25 @@ test("фото обробляється в браузері: результат,
   await ctx.close();
 });
 
+test("дані й ліцензії: розділ у довідці зі стартового екрана, повні тексти в licenses.txt", async () => {
+  const { ctx, problems, page } = await context();
+  const p = await page();
+  await p.click(".credits-link button");
+  assert.ok(await p.isVisible("#help #credits"), "довідка відкрилася на розділі");
+  const text = await p.textContent("#help .credits");
+  for (const s of ["HYG Database", "CC BY-SA 4.0", "Gaia DR3", "CC BY-SA 3.0 IGO", "d3-celestial", "tetra3", "astronomy-engine", "exifr"])
+    assert.ok(text?.includes(s), `у розділі є «${s}»`);
+  // Розділ — останній, одразу перед кнопкою «Зрозуміло» (після розділів статичної версії)
+  assert.equal(await p.$eval("#help form", (f) => f.previousElementSibling?.classList.contains("credits-note")), true);
+  const href = await p.$eval("#help .credits-note a[href$='licenses.txt']", (a) => (a as HTMLAnchorElement).href);
+  const licenses = await (await fetch(href)).text();
+  for (const s of ["HYG Database v4.1", "Gaia Multilateral Agreement", "Olaf Frohn", "КОД SKYLABEL",
+    "== astronomy-engine", "== exifr", "== tetra3 0.14.0", "Стандартна бібліотека Rust"])
+    assert.ok(licenses.includes(s), `licenses.txt містить «${s}»`);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
 test("«Зберігати оригінали»: вибір запам'ятовується, оригінал лишається й доступний для завантаження", async () => {
   const { ctx, problems, page } = await context();
   const p = await page();

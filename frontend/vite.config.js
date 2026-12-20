@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
+import { licensesText } from "./scripts/licenses.mjs";
 
 // Content-Security-Policy статичної версії: сторінка не ходить нікуди, крім свого сайту, тож
 // політика сувора. Це й технічна гарантія обіцянки «фото нікуди не надсилається» для головного
@@ -42,7 +43,14 @@ export default defineConfig(({ mode }) => {
     resolve: {
       alias: { "@backend": fileURLToPath(new URL(isStatic ? "src/engine/local.ts" : "src/httpApi.ts", import.meta.url)) },
     },
-    plugins: isStatic
+    plugins: [{
+      // Ліцензії даних і коду (scripts/licenses.mjs) — поруч із ресурсами, посилання з довідки
+      name: "licenses",
+      apply: "build",
+      generateBundle() {
+        this.emitFile({ type: "asset", fileName: "licenses.txt", source: licensesText({ wasm: isStatic }) });
+      },
+    }, ...(isStatic
       ? [{
           name: "relative-static-paths",
           // index.html посилається на /static/… (так його віддає сервер)
@@ -57,7 +65,7 @@ export default defineConfig(({ mode }) => {
           transformIndexHtml: (html) =>
             html.replace("<head>", `<head>\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`),
         }]
-      : [],
+      : [])],
     server: {
       proxy: isStatic ? undefined : { "/api": process.env.ASTRO_API || "http://127.0.0.1:8080" },
     },
