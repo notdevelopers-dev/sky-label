@@ -3,8 +3,9 @@
 
 import type { Health, Job, ObservationUpdate, Result } from "../api";
 import { ApiError } from "../errors";
-import { IDLE_RELEASE_MS, JOB_TIMEOUT_S, MAX_FILE_MB } from "./limits";
+import { IDLE_RELEASE_MS, JOB_TIMEOUT_S, MAX_FILE_MB, OBSERVE_TIMEOUT_S } from "./limits";
 import { DEFAULT_LOCATION, isoUtc, type Params } from "./common";
+import { newId } from "./support";
 import type { Reply, Request } from "./worker";
 
 const VERSION = "static";
@@ -37,7 +38,7 @@ function tx<T>(store: string, mode: IDBTransactionMode, fn: (s: IDBObjectStore) 
 }
 
 const getJob = (id: string) => tx<StoredJob | undefined>("jobs", "readonly", (s) => s.get(id));
-const putJob = (j: StoredJob) => tx("jobs", "readwrite", (s) => s.put(j));
+const putJob = (j: StoredJob) => tx("jobs", "readwrite", (s) => s.put(j)).then((r) => (changed(), r));
 const allJobs = () => tx<StoredJob[]>("jobs", "readonly", (s) => s.getAll());
 const getFile = (id: string) => tx<Blob | undefined>("files", "readonly", (s) => s.get(id));
 
@@ -74,9 +75,11 @@ function call<T>(msg: Omit<Request, "seq">, transfer: Transferable[] = [], timeo
       const p = pending.get(ev.data.seq);
       pending.delete(ev.data.seq);
       if (!pending.size) armIdle();
-      if (!p) return;
-      if (ev.data.ok) p.resolve(ev.data.value);
-      else p.reject(new ApiError(ev.data.error));
+      if (p) {
+        if (ev.data.ok) p.resolve(ev.data.value);
+        else p.reject(new ApiError(ev.data.error));
+      }
+      if (!ev.data.ok && ev.data.fatal) stopWorker("Обробник перезапущено після збою");
     };
     // Збій самого Worker (напр. забракло пам'яті): відхилити все, що чекає, і почати з нуля
     worker.onerror = (ev) => stopWorker(ev.message || "Обробник кадрів аварійно завершився (можливо, забракло пам'яті)");
@@ -110,14 +113,19 @@ function init() {
 // ---------------------------------------------------------------- черга
 
 let running = false;
+let again = false;
 async function pump() {
+  again = true; // кадр, доданий поки цикл іде, не загубиться: цикл перевірить чергу ще раз
   if (running) return;
   running = true;
   try {
-    for (;;) {
-      const next = (await allJobs()).filter((j) => j.status === "queued").sort((a, b) => a.created.localeCompare(b.created))[0];
-      if (!next) break;
-      await run(next);
+    while (again) {
+      again = false;
+      for (;;) {
+        const next = (await allJobs()).filter((j) => j.status === "queued").sort((a, b) => a.created.localeCompare(b.created))[0];
+        if (!next) break;
+        await run(next);
+      }
     }
   } finally {
     running = false;
@@ -198,23 +206,56 @@ async function withLinks(j: StoredJob, withResult: boolean): Promise<Job> {
 
 // ---------------------------------------------------------------- API
 
-let resumed = false;
-async function resume() {
-  if (resumed) return;
-  resumed = true;
-  // Сторінку закрили посеред обробки: повернути ці кадри в чергу
-  for (const j of await allJobs())
-    if (j.status === "running") {
-      j.status = "queued";
-      j.started = null;
-      await putJob(j);
-    }
-  void pump();
+// ---------------------------------------------------------------- кілька вкладок
+
+// Черга — одна на браузер: її веде лише вкладка, що тримає блокування (лідер). Решта лише
+// додають кадри в IndexedDB і будять лідера. Коли лідера закривають, блокування переходить
+// до іншої вкладки, і та повертає в чергу кадр, який лідер не встиг дообробити.
+// Без navigator.locks (старі браузери) кожна вкладка вважає себе лідером, як раніше.
+const channel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("skylabel");
+let leader = false;
+
+/** Повідомити інші вкладки (і власну сторінку), що кадри змінилися. */
+function changed() {
+  channel?.postMessage("changed");
+}
+
+if (channel)
+  channel.onmessage = (ev) => {
+    if (ev.data === "queued" && leader) void pump();
+    // main.ts слухає цю подію й одразу перечитує список кадрів
+    dispatchEvent(new Event("skylabel:changed"));
+  };
+
+/** Додано кадр: лідер (можливо, інша вкладка) має його підхопити. */
+function kick() {
+  if (leader) void pump();
+  else channel?.postMessage("queued");
+}
+
+let started = false;
+function startQueue() {
+  if (started) return;
+  started = true;
+  const lead = async () => {
+    leader = true;
+    // Попередній лідер закрився посеред обробки: повернути ці кадри в чергу
+    for (const j of await allJobs())
+      if (j.status === "running") {
+        j.status = "queued";
+        j.started = null;
+        await putJob(j);
+      }
+    await pump();
+  };
+  if (navigator.locks)
+    void navigator.locks.request("skylabel-queue", () => lead().then(() => new Promise<never>(() => {})));
+  else void lead();
 }
 
 export const localApi = {
   async health(): Promise<Health> {
-    await resume();
+    startQueue();
     const queue = (await allJobs()).filter((j) => j.status === "queued" || j.status === "running").length;
     try {
       const info = lastInfo ?? (await init());
@@ -233,7 +274,7 @@ export const localApi = {
   },
 
   async jobs(): Promise<Job[]> {
-    await resume();
+    startQueue();
     const list = (await allJobs()).sort((a, b) => b.created.localeCompare(a.created));
     return Promise.all(list.map((j) => withLinks(j, false)));
   },
@@ -249,6 +290,7 @@ export const localApi = {
     if (!j) throw new ApiError("Задачу не знайдено");
     if (j.status === "running") throw new ApiError("Задача зараз обробляється");
     await tx("jobs", "readwrite", (s) => s.delete(id));
+    changed();
     await tx("files", "readwrite", (s) => s.delete(id));
     const url = urls.get(id);
     if (url) URL.revokeObjectURL(url);
@@ -265,7 +307,7 @@ export const localApi = {
     if (!Object.keys(params).length) throw new ApiError("Вкажіть час (time) або місце (lat і lon)");
     if (!j.result.solved) throw new ApiError("Кадр не розв'язано: висоти й планети рахувати нема від чого");
     await init();
-    j.result = await call<Result>({ type: "reobserve", result: j.result, params } as Omit<Request, "seq">);
+    j.result = await call<Result>({ type: "reobserve", result: j.result, params } as Omit<Request, "seq">, [], OBSERVE_TIMEOUT_S);
     Object.assign(j.params, params);
     await putJob(j);
     return withLinks(j, true);
@@ -281,7 +323,7 @@ export const localApi = {
       if (typeof v === "string") fields[k] = v;
     });
     const params = parseParams(fields);
-    const id = crypto.randomUUID().replace(/-/g, "");
+    const id = newId();
     const job: StoredJob = {
       id, filename: file.name, original: file.name, mime: file.type, status: "queued", created: now(),
       started: null, finished: null, error: null, params: params as Record<string, number | string>,
@@ -296,7 +338,7 @@ export const localApi = {
       throw new ApiError(`Не вдалося зберегти кадр у сховищі браузера: ${(e as Error).message}`);
     }
     onProgress(1);
-    void pump();
+    kick();
     return withLinks(job, false);
   },
 };

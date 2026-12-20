@@ -8,6 +8,7 @@ import type { SipWcs } from "./sip";
 interface Exports {
   memory: WebAssembly.Memory;
   _initialize?: () => void;
+  t3_version?: () => number;
   t3_alloc(len: number): number;
   t3_free(ptr: number, len: number): void;
   t3_load_db(ptr: number, len: number): number;
@@ -61,22 +62,29 @@ function wasiImports(mem: () => WebAssembly.Memory) {
 export class Tetra3 {
   private constructor(private x: Exports, readonly stars: number) {}
 
-  /** wasmUrl — адреса з хешем від Vite (тож кеш без перевірок); db — завантаження бази. */
-  static async load(wasmUrl: string, db: () => Promise<Response>): Promise<Tetra3> {
+  /**
+   * wasmUrl — адреса з хешем від Vite (тож кеш без перевірок); db — завантаження бази.
+   * dbVersion — версія tetra3rs, якою зібрано базу (manifest.json): якщо модуль іншої версії,
+   * помилка буде до завантаження 16 МБ бази, а не загадкове «не розв'язано» після.
+   */
+  static async load(wasmUrl: string, db: () => Promise<Response>, dbVersion?: string): Promise<Tetra3> {
     let exp: Exports | null = null;
     const imports = { wasi_snapshot_preview1: wasiImports(() => exp!.memory) };
-    const [mod, dbBuf] = await Promise.all([
-      WebAssembly.compileStreaming(fetch(wasmUrl, { cache: "force-cache" })).catch(async () =>
-        WebAssembly.compile(await (await fetch(wasmUrl, { cache: "force-cache" })).arrayBuffer())),
-      db().then((r) => r.arrayBuffer()),
-    ]);
+    const mod = await WebAssembly.compileStreaming(fetch(wasmUrl, { cache: "force-cache" })).catch(async () =>
+      WebAssembly.compile(await (await fetch(wasmUrl, { cache: "force-cache" })).arrayBuffer()));
     const inst = await WebAssembly.instantiate(mod, imports);
     exp = inst.exports as unknown as Exports;
     exp._initialize?.();
+    const v = exp.t3_version?.();
+    const wasmVersion = v ? `${Math.floor(v / 10000)}.${Math.floor(v / 100) % 100}.${v % 100}` : null;
+    if (dbVersion && wasmVersion && dbVersion !== wasmVersion)
+      throw new Error(`База tetra3 зібрана tetra3rs ${dbVersion}, а розв'язувач — tetra3 ${wasmVersion}. ` +
+        "Перезберіть дані (scripts/prepare_web_data.py) тією самою версією.");
+    const dbBuf = await (await db()).arrayBuffer();
     const ptr = exp.t3_alloc(dbBuf.byteLength);
     new Uint8Array(exp.memory.buffer, ptr, dbBuf.byteLength).set(new Uint8Array(dbBuf));
     const n = exp.t3_load_db(ptr, dbBuf.byteLength);
-    if (n < 0) throw new Error("База tetra3 пошкоджена або іншої версії");
+    if (n < 0) throw new Error(`База tetra3 пошкоджена або іншого формату (розв'язувач — tetra3 ${wasmVersion ?? "?"})`);
     return new Tetra3(exp, n);
   }
 

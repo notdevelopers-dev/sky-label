@@ -30,6 +30,16 @@ export function welcomeScreen(doneCount: number): HTMLElement {
   );
 }
 
+/** Статична версія: браузеру бракує потрібних можливостей. */
+export function unsupportedScreen(missing: string[], minBrowsers: string): HTMLElement {
+  return h("div.empty-state.failed", {},
+    h("div.failed-icon", {}, "✕"),
+    h("h1", {}, "Цей браузер не впорається з обробкою"),
+    h("p", {}, "Кадр обробляється просто в браузері, і для цього бракує:"),
+    h("ul.missing", {}, ...missing.map((m) => h("li", {}, m))),
+    h("p", {}, `Відкрийте сторінку в новішому браузері: ${minBrowsers}.`));
+}
+
 /** Статична версія: пояснення, що кадр не покидає пристрій. */
 export function localNote(): HTMLElement {
   return h("div.local-note", { role: "note" },

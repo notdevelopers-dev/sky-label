@@ -9,7 +9,7 @@
   проти 82/60 МБ). Перевірено check_accuracy.py: усі 16 випадків у межах порогів.
   Поле вже за 10° (сильний зум) з нею не розв'язується;
 - SOURCES.txt і LICENSE-d3-celestial.txt — звідки дані й ліцензії;
-- manifest.json — хеш і розмір кожного файлу. Сторінка бере дані за адресами з хешем
+- manifest.json — версія tetra3rs, якою зібрано tetra3.db, і хеш та розмір кожного файлу. Сторінка бере дані за адресами з хешем
   (`tetra3.db.gz?v=<хеш>`) і тримає їх у Cache Storage браузера, доки хеш не зміниться.
 
 stars.bin і tetra3.db лежать стиснутими (.gz) і розпаковуються в браузері: так перше
@@ -59,6 +59,23 @@ def write_lines(z, out: Path) -> int:
     return len(data["con"])
 
 
+WASM_CARGO = Path(__file__).resolve().parent.parent / "wasm" / "tetra3-web" / "Cargo.toml"
+
+
+def tetra3_version() -> str:
+    """Версія tetra3rs, якою пишеться tetra3.db. Має збігатися з tetra3 у WASM-модулі сторінки:
+    інший формат бази модуль не прочитає (або прочитає неправильно)."""
+    import importlib.metadata
+    import re
+
+    have = importlib.metadata.version("tetra3rs")
+    m = re.search(r'^tetra3\s*=\s*"=?([0-9.]+)"', WASM_CARGO.read_text(encoding="utf-8"), re.M)
+    if m and m.group(1) != have:
+        raise SystemExit(f"tetra3rs {have}, а WASM-модуль зібрано з tetra3 {m.group(1)} ({WASM_CARGO}): "
+                         "встановіть ту саму версію tetra3rs або перезберіть WASM (wasm/tetra3-web/build.sh)")
+    return have
+
+
 def build_tetra3_db(out: Path) -> None:
     import tetra3rs
 
@@ -84,6 +101,7 @@ def main() -> None:
         if (args.catalog / name).is_file():
             shutil.copy(args.catalog / name, args.out / name)
 
+    version = tetra3_version()  # до довгих кроків: невідповідність версій видно одразу
     t = time.time()
     build_tetra3_db(args.out)
     size = (args.out / "tetra3.db").stat().st_size / 1e6
@@ -97,13 +115,13 @@ def main() -> None:
         "tetra3.db — згенеровано tetra3rs з каталогу Gaia DR3 (пакет gaia-catalog)\n",
         encoding="utf-8",
     )
-    write_manifest(args.out)
+    write_manifest(args.out, version)
 
 
 GZIPPED = ("stars.bin", "tetra3.db")
 
 
-def write_manifest(out: Path) -> None:
+def write_manifest(out: Path, tetra3: str) -> None:
     files = {}
     for name in ("stars.bin", "names.json", "constellations.json", "tetra3.db"):
         data = (out / name).read_bytes()
@@ -115,7 +133,7 @@ def write_manifest(out: Path) -> None:
             data, entry["gz"], entry["gz_bytes"] = packed, True, len(packed)
         entry["sha256"] = hashlib.sha256(data).hexdigest()[:16]
         files[name] = entry
-    (out / "manifest.json").write_text(json.dumps({"files": files}, indent=1), encoding="utf-8")
+    (out / "manifest.json").write_text(json.dumps({"tetra3": tetra3, "files": files}, indent=1), encoding="utf-8")
     sent = sum(f.get("gz_bytes", f["bytes"]) for f in files.values())
     print(f"manifest.json: {sum(f['bytes'] for f in files.values()) / 1e6:.1f} МБ даних, мережею — {sent / 1e6:.1f} МБ")
 

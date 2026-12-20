@@ -1,5 +1,6 @@
 # Обгортка tetra3 для браузера: модуль WebAssembly з простим C-ABI (без wasm-bindgen).
-# Збірка: ./build.sh → frontend/static-public/wasm/tetra3.wasm
+# Збірка: ./build.sh → frontend/src/engine/tetra3.wasm. Версія tetra3 має збігатися з tetra3rs,
+# яким scripts/prepare_web_data.py пише tetra3.db (скрипт це перевіряє).
 [package]
 name = "tetra3-web"
 version = "0.1.0"

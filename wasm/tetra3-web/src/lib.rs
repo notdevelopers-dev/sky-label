@@ -13,6 +13,14 @@ thread_local! {
     static SOL: RefCell<Option<tetra3::Solution>> = const { RefCell::new(None) };
 }
 
+/// Версія tetra3, з якою зібрано модуль: major·10000 + minor·100 + patch (0.14.0 → 1400).
+#[no_mangle]
+pub extern "C" fn t3_version() -> i32 {
+    let mut p = env!("TETRA3_VERSION").split('.').map(|x| x.parse::<i32>().unwrap_or(0));
+    let (a, b, c) = (p.next().unwrap_or(0), p.next().unwrap_or(0), p.next().unwrap_or(0));
+    a * 10000 + b * 100 + c
+}
+
 /// Виділити `len` байтів у пам'яті модуля (туди JS копіює базу й центри).
 #[no_mangle]
 pub extern "C" fn t3_alloc(len: usize) -> *mut u8 {

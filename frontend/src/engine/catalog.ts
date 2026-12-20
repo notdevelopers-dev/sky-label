@@ -99,22 +99,26 @@ const DATA_CACHE = "skylabel-data";
  * і розпаковуються тут: не всі хостинги стискають двійкові файли самі.
  */
 export class DataFiles {
-  private constructor(private base: string, private versions: Record<string, string>, private gz: Set<string>) {}
+  private constructor(private base: string, private versions: Record<string, string>, private gz: Set<string>,
+    /** Версія tetra3rs, якою зібрано tetra3.db (з manifest.json). */
+    readonly tetra3Version?: string) {}
 
   static async open(base: string): Promise<DataFiles> {
     let versions: Record<string, string> = {};
     const gz = new Set<string>();
+    let tetra3: string | undefined;
     try {
       const r = await fetch(base + "manifest.json", { cache: "no-cache" });
       if (r.ok) {
-        const m = (await r.json()) as { files: Record<string, { sha256: string; gz?: boolean }> };
+        const m = (await r.json()) as { tetra3?: string; files: Record<string, { sha256: string; gz?: boolean }> };
+        tetra3 = m.tetra3;
         versions = Object.fromEntries(Object.entries(m.files).map(([k, v]) => [k, v.sha256]));
         for (const [k, v] of Object.entries(m.files)) if (v.gz) gz.add(k);
       }
     } catch {
       // без маніфесту — звичайні адреси й звичайне кешування
     }
-    return new DataFiles(base, versions, gz);
+    return new DataFiles(base, versions, gz, tetra3);
   }
 
   url(name: string): string {

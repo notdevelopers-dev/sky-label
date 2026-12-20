@@ -16,7 +16,7 @@ globalThis.fetch = (async (u: string) => new Response(readFileSync(u.split("?")[
 const job = JSON.parse(readFileSync(process.argv[2], "utf8"));
 const files = await DataFiles.open(root + "data/");
 const { catalog } = await loadCatalog(files);
-const t3 = await Tetra3.load(fileURLToPath(new URL("../src/engine/tetra3.wasm", import.meta.url)), () => files.fetch("tetra3.db"));
+const t3 = await Tetra3.load(fileURLToPath(new URL("../src/engine/tetra3.wasm", import.meta.url)), () => files.fetch("tetra3.db"), files.tetra3Version);
 const raw = readFileSync(job.image);
 const gray = new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
 

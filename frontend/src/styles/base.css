@@ -57,3 +57,6 @@ code, .mono { font-family: var(--mono); font-size: 0.92em; }
 .small { font-size: 12px; }
 button { font: inherit; color: inherit; }
 svg { flex: none; }
+
+/* Спрайт іконок (index.html): поза потоком, без атрибута style — його блокує CSP статичної версії */
+.sprite { position: absolute; }

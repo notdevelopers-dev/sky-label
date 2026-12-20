@@ -14,7 +14,8 @@ import { renderJobList } from "./jobList";
 import { help, initLayout, narrow, setPanel, setSide, toggleFullscreen, toggleNight, ui, viewerButtons } from "./layout";
 import { ResultPanel } from "./panels";
 import { setHome } from "./place";
-import { failedScreen, notFoundScreen, pendingScreen, updatePending, welcomeScreen } from "./screens";
+import { failedScreen, notFoundScreen, pendingScreen, unsupportedScreen, updatePending, welcomeScreen } from "./screens";
+import { MIN_BROWSERS, missingFeatures } from "./engine/support";
 import { startStarfield } from "./starfield";
 import { initUpload, renderLocHint } from "./upload";
 import { $, h, num } from "./util";
@@ -171,16 +172,25 @@ window.addEventListener("keydown", (e) => {
 
 // ---------------------------------------------------------------- старт
 
+$("#boot-fail")?.remove(); // код запустився: запасне повідомлення з index.html не потрібне
 initLayout();
-initUpload({
-  onUploaded: (job) => {
-    location.hash = `#/${job.id}`;
-    refreshJobs();
-  },
-  health: () => health,
-});
 startStarfield($<HTMLCanvasElement>("#starfield"));
-window.addEventListener("hashchange", () => openJob(routeId()));
-loadHealth();
-setInterval(loadHealth, 30000);
-refreshJobs().then(() => openJob(routeId()));
+const missing = STATIC ? missingFeatures() : [];
+if (missing.length) show(unsupportedScreen(missing, MIN_BROWSERS));
+else start();
+
+function start() {
+  initUpload({
+    onUploaded: (job) => {
+      location.hash = `#/${job.id}`;
+      refreshJobs();
+    },
+    health: () => health,
+  });
+  window.addEventListener("hashchange", () => openJob(routeId()));
+  loadHealth();
+  setInterval(loadHealth, 30000);
+  refreshJobs().then(() => openJob(routeId()));
+  // Статична версія: кадри змінила інша вкладка
+  addEventListener("skylabel:changed", () => void refreshJobs());
+}

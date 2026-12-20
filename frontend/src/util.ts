@@ -32,6 +32,8 @@ function setAttrs(el: Element, attrs: Attrs) {
   for (const [k, v] of Object.entries(attrs)) {
     if (v == null || v === false) continue;
     if (typeof v === "function") el.addEventListener(k.replace(/^on/, ""), v);
+    // Через CSSOM, а не атрибут: суворий Content-Security-Policy статичної версії блокує атрибут style
+    else if (k === "style") (el as HTMLElement | SVGElement).style.cssText = String(v);
     else el.setAttribute(k, v === true ? "" : String(v));
   }
 }

@@ -13,7 +13,7 @@ export type Request =
 
 export type Reply =
   | { seq: number; ok: true; value: unknown }
-  | { seq: number; ok: false; error: string };
+  | { seq: number; ok: false; error: string; fatal: boolean };
 
 let engine: Promise<Engine> | null = null;
 
@@ -22,7 +22,7 @@ function init(base: string): Promise<Engine> {
     const files = await DataFiles.open(base + "data/");
     const [{ catalog, lines }, tetra3] = await Promise.all([
       loadCatalog(files),
-      Tetra3.load(wasmUrl, () => files.fetch("tetra3.db")),
+      Tetra3.load(wasmUrl, () => files.fetch("tetra3.db"), files.tetra3Version),
     ]);
     return { catalog, lines, tetra3 };
   })();
@@ -51,6 +51,12 @@ self.onmessage = async (ev: MessageEvent<Request>) => {
     const value = await handle(msg);
     (self as unknown as Worker).postMessage({ seq: msg.seq, ok: true, value } satisfies Reply);
   } catch (e) {
-    (self as unknown as Worker).postMessage({ seq: msg.seq, ok: false, error: (e as Error).message ?? String(e) } satisfies Reply);
+    // Пастка WASM (паніка tetra3 — panic = "abort") лишає модуль у невідомому стані, а нестача
+    // пам'яті — роздуту купу: такий обробник треба замінити новим, а не обробляти ним далі
+    const fatal = e instanceof WebAssembly.RuntimeError || e instanceof RangeError;
+    let error = (e as Error).message ?? String(e);
+    if (e instanceof WebAssembly.RuntimeError) error = `Збій розв'язувача tetra3 (${error}). Обробник перезапущено, спробуйте ще раз.`;
+    else if (e instanceof RangeError) error = `Забракло пам'яті (${error}). Спробуйте менший кадр.`;
+    (self as unknown as Worker).postMessage({ seq: msg.seq, ok: false, error, fatal } satisfies Reply);
   }
 };

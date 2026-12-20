@@ -103,3 +103,12 @@ body.side-collapsed .rail { display: flex; flex-direction: column; align-items: 
   backdrop-filter: blur(14px);
   padding: 12px;
 }
+
+/* Запасне повідомлення, якщо код сторінки не запустився (index.html, #boot-fail) */
+.boot-fail {
+  position: fixed; left: 50%; top: 40%; transform: translateX(-50%); z-index: 100;
+  max-width: min(560px, calc(100vw - 32px)); padding: 16px 20px; border-radius: 12px;
+  background: #1e1b2e; border: 1px solid #f87171; color: #e2e8f0; font: 15px/1.5 system-ui, sans-serif;
+  visibility: hidden; animation: boot-fail-show 0s 15s forwards;
+}
+@keyframes boot-fail-show { to { visibility: visible; } }

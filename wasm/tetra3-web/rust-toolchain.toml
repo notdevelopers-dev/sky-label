@@ -1,0 +1,5 @@
+# Закріплений toolchain: той самий код дає той самий tetra3.wasm.
+[toolchain]
+channel = "1.97.0"
+targets = ["wasm32-wasip1"]
+profile = "minimal"

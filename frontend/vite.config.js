@@ -9,6 +9,23 @@
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vite";
 
+// Content-Security-Policy статичної версії: сторінка не ходить нікуди, крім свого сайту, тож
+// політика сувора. Це й технічна гарантія обіцянки «фото нікуди не надсилається» для головного
+// потоку. Worker отримує CSP лише із заголовків HTTP (meta на нього не діє): на хостингу, що
+// дозволяє заголовки, варто віддавати ту саму політику заголовком. Лише для збірки:
+// режим розробки Vite потребує вбудованих скриптів і WebSocket.
+const CSP = [
+  "default-src 'none'",
+  "script-src 'self' 'wasm-unsafe-eval'",
+  "style-src 'self'",
+  "img-src 'self' blob: data:",
+  "connect-src 'self'",
+  "worker-src 'self'",
+  "manifest-src 'self'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join("; ");
+
 export default defineConfig(({ mode }) => {
   const isStatic = mode === "static";
   return {
@@ -29,6 +46,11 @@ export default defineConfig(({ mode }) => {
           generateBundle() {
             this.emitFile({ type: "asset", fileName: "favicon.svg", source: readFileSync("public/favicon.svg") });
           },
+        }, {
+          name: "csp",
+          apply: "build",
+          transformIndexHtml: (html) =>
+            html.replace("<head>", `<head>\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`),
         }]
       : [],
     server: {
