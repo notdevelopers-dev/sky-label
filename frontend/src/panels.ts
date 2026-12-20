@@ -1,6 +1,6 @@
 // Бічна панель результату: огляд, список об'єктів, точність, дані.
 
-import type { Job, ObservationUpdate, Result } from "./api";
+import type { FrameStats, Job, ObservationUpdate, Result } from "./api";
 import { toast } from "./layout";
 import { placeForm, type Place } from "./place";
 import { skyDome } from "./skydome";
@@ -309,6 +309,7 @@ export class ResultPanel {
       kv("Готово", when(job.finished)),
       kv("Ідентифікатор", h("code", {}, job.id)),
     ));
+    if (job.stats) out.push(...browserStats(job.stats));
     const del = h("button.btn.danger", {}, icon("trash"), "Видалити задачу");
     del.addEventListener("click", () => confirm(`Видалити «${job.filename}» разом із результатом?`) && this.onDelete());
     out.push(h("div.danger-zone", {}, del));
@@ -317,6 +318,19 @@ export class ResultPanel {
 }
 
 // ---------------------------------------------------------------- дрібниці
+
+const FRAME_KIND: Record<FrameStats["kind"], string> = { raster: "растр", dng: "лінійний DNG", "dng-jxl": "лінійний DNG, JPEG XL" };
+
+/** Статична версія: розмір кадру, пам'ять і час його обробки в цьому браузері. */
+function browserStats(st: FrameStats): Node[] {
+  const mp = (st.width * st.height) / 1e6;
+  return [h("h4", {}, "Обробка в браузері"), h("dl.kv", {},
+    kv("Кадр", `${st.width}×${st.height}`, `${num(mp, 1)} Мп, ${FRAME_KIND[st.kind]}`),
+    kv("Пам'ять на піку", `~${num(st.memory_mb, 0)} МБ`, "оцінка за розміром кадру"),
+    kv("WebAssembly", `${num(st.wasm_mb, 0)} МБ`, st.kind === "dng-jxl" ? "tetra3 з базою й декодер JPEG XL, виміряно" : "tetra3 з базою, виміряно"),
+    kv("Час", `${num(st.process_s, 1)} с`, st.engine_s >= 0.05 ? `ще ${num(st.engine_s, 1)} с — запуск рушія (каталог і база)` : null),
+  )];
+}
 
 function fact(k: string, v: Node | string) {
   return h("div.fact", {}, h("span", {}, k), h("b", {}, v));

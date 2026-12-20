@@ -3,7 +3,8 @@
 import { STATIC, type Job } from "./api";
 import { openCredits } from "./credits";
 import { pickAndUpload } from "./upload";
-import { $, duration, h, icon } from "./util";
+import { estimateMemoryMb } from "./engine/limits";
+import { $, duration, h, icon, num } from "./util";
 
 const feature = (glyph: string, title: string, text: string) =>
   h("div.feature", {}, h("span", {}, glyph), h("b", {}, title), h("p", {}, text));
@@ -53,6 +54,12 @@ export function localNote(): HTMLElement {
       "З мережі завантажуються тільки сама сторінка й зоряний каталог — ~17 МБ при першому відкритті, далі вони беруться з кешу."));
 }
 
+/** Розмір кадру й оцінка пам'яті на піку обробки (растрові формати: розмір відомий із заголовка). */
+function frameMemory(f: { width: number; height: number }): string {
+  const mp = (f.width * f.height) / 1e6;
+  return `Кадр ${f.width}×${f.height} (${num(mp, 1)} Мп): обробка займе до ~${num(estimateMemoryMb(mp, "raster"), 0)} МБ пам'яті`;
+}
+
 const pendingStage = (job: Job) => (job.status === "queued" ? "Чекає в черзі" : "Шукаю зорі й розв'язую кадр");
 const pendingElapsed = (job: Job) => duration(job.started ?? job.created);
 
@@ -70,6 +77,7 @@ export function pendingScreen(job: Job, onDelete: () => void): HTMLElement {
       h("p.eyebrow", {}, job.filename),
       h("h1.pending-stage", {}, pendingStage(job)),
       h("p.muted", {}, "минуло ", h("span.pending-time", {}, pendingElapsed(job))),
+      STATIC && job.frame ? h("p.muted.pending-memory", {}, frameMemory(job.frame)) : null,
       STATIC ? h("p.muted.local-hint", {}, "🔒 Кадр обробляється на цьому пристрої. Якщо закрити вкладку, обробка продовжиться, коли ви її знову відкриєте.") : null,
       h("ol.steps", {},
         ["Читання файлу й EXIF", "Пошук зір на кадрі", STATIC ? "Plate solving: tetra3 у браузері" : "Plate solving: tetra3rs → astrometry.net", "Уточнення за каталогом HYG", "Планети, Місяць, сітка висоти"].map((t) => h("li", {}, t))),

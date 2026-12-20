@@ -29,6 +29,37 @@ export interface Job {
   /** thumb — мініатюра для списку (до 320 px); у статичній версії її може не бути. */
   links: { self: string; preview: string; thumb?: string; original: string };
   result?: Result | null;
+  /** Лише статична версія: що коштувала обробка кадру на цьому пристрої. */
+  stats?: FrameStats;
+  /** Лише статична версія: розмір кадру із заголовка файлу, відомий ще до обробки (не для DNG). */
+  frame?: { width: number; height: number };
+}
+
+/** Статична версія: розмір кадру, пам'ять і час його обробки в браузері. */
+export interface FrameStats {
+  width: number;
+  height: number;
+  /** raster — JPG/PNG/…; dng — лінійний DNG без JPEG XL; dng-jxl — із плитками JPEG XL. */
+  kind: "raster" | "dng" | "dng-jxl";
+  /** Оцінка пам'яті на піку обробки, МБ (engine/limits.ts: estimateMemoryMb). */
+  memory_mb: number;
+  /** Виміряна пам'ять модулів WebAssembly (tetra3 з базою і, для DNG, декодер JPEG XL), МБ. */
+  wasm_mb: number;
+  /** Підйом рушія (каталог і база tetra3; 0, якщо він уже працював) і сама обробка кадру, с. */
+  engine_s: number;
+  process_s: number;
+}
+
+/** Статична версія: що займають кадри в сховищі браузера, байтів. */
+export interface StorageUsage {
+  jobs: number;
+  originals: number;
+  /** Зменшені копії для показу й мініатюри. */
+  copies: number;
+  results: number;
+  /** navigator.storage.estimate(): усе, що займає сайт (з кешем каталогу), і скільки дозволено. */
+  usage: number | null;
+  quota: number | null;
 }
 
 export interface Star {
@@ -151,6 +182,10 @@ export interface Backend {
   remove(id: string): Promise<void>;
   observe(id: string, body: ObservationUpdate): Promise<Job>;
   upload(form: FormData, onProgress: (fraction: number) => void): Promise<Job>;
+  /** Лише статична версія: скільки займають кадри в браузері. */
+  storage?(): Promise<StorageUsage>;
+  /** Лише статична версія: видалити найстаріші кадри понад межу сховища; повертає, скільки видалено. */
+  prune?(): Promise<number>;
 }
 
 /** Статична збірка (vite --mode static) обходиться без сервера. */

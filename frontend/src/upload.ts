@@ -2,7 +2,8 @@
 // перетягування будь-куди у вікно. Підказка, яке місце візьметься для фото без GPS.
 
 import { api, STATIC, type Health, type Job } from "./api";
-import { MAX_FILE_MB, maxMegapixels } from "./engine/limits";
+import { MAX_FILE_MB } from "./engine/limits";
+import { resourcesSection } from "./resources";
 import { toast, uploadFormVisible } from "./layout";
 import { acceptPastedPair, fillTzSelect, fmtPlace, geolocate, getHome, isoWithOffset, setHome, tzFollowsDate } from "./place";
 import { load, save } from "./storage";
@@ -237,6 +238,7 @@ function staticNotes() {
     h("h2", {}, "Де обробляються фото"),
     h("p", {}, "Усе — у цьому браузері, на вашому пристрої. Фото нікуди не надсилається. Після обробки тут лишаються результат і зменшена копія кадру (до 2048 px); сам оригінал — лише якщо ввімкнено «Зберігати оригінали фото». Усе видаляється кнопкою в списку кадрів."),
     keepToggle(),
-    h("p", {}, `Межі для цього пристрою: файл до ${MAX_FILE_MB} МБ, кадр до ${maxMegapixels()} Мп, обробка одного кадру — до 3 хв. `,
-      "Кадри обробляються по одному в окремому потоці, тож сторінка не підвисає; за 2 хв без роботи обробник закривається й звільняє пам'ять."));
+    h("p", {}, `Файл — до ${MAX_FILE_MB} МБ, обробка одного кадру — до 3 хв. `,
+      "Кадри обробляються по одному в окремому потоці, тож сторінка не підвисає; за 2 хв без роботи обробник закривається й звільняє пам'ять."),
+    ...resourcesSection());
 }

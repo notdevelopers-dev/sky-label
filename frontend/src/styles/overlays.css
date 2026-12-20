@@ -42,3 +42,10 @@
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Статична версія: налаштування пам'яті й сховища в довідці */
+.help .setting { display: flex; align-items: center; gap: 12px; margin: 10px 0 4px; font-size: 14px; }
+.help .setting span { flex: 1 1 auto; }
+.help .setting select { flex: 0 1 260px; width: auto; }
+.help .setting-note, .help .storage-usage { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 4px 0 10px; }
+.help .storage-usage { color: #cbd5e1; }

@@ -2,7 +2,7 @@
 
 import { DataFiles, loadCatalog } from "./catalog";
 import { JxlDecoder } from "./jxl";
-import { UnsupportedImage } from "./limits";
+import { estimateMemoryMb, setMaxMegapixels, UnsupportedImage, type FrameKind } from "./limits";
 import jxlUrl from "./jxl.wasm?url";
 import { process, reobserve, type Engine, type Params } from "./pipeline";
 import { Tetra3 } from "./tetra3";
@@ -15,11 +15,13 @@ export interface ProcessReply {
   thumb: Blob | null;
   /** Зменшена копія для показу (лише на прохання: коли оригінал не зберігається). */
   display: Blob | null;
+  /** Розмір кадру й пам'ять обробки (решту FrameStats — час — доповнює local.ts). */
+  stats: { width: number; height: number; kind: FrameKind; memory_mb: number; wasm_mb: number };
 }
 
 export type Request =
   | { type: "init"; seq: number; base: string }
-  | { type: "process"; seq: number; buf: ArrayBuffer; name: string; mime: string; params: Params; display: boolean }
+  | { type: "process"; seq: number; buf: ArrayBuffer; name: string; mime: string; params: Params; display: boolean; maxMp: number | null }
   | { type: "reobserve"; seq: number; result: Result; params: Params };
 
 export type Reply =
@@ -27,6 +29,8 @@ export type Reply =
   | { seq: number; ok: false; error: string; fatal: boolean };
 
 let engine: Promise<Engine> | null = null;
+/** Декодер JPEG XL останнього кадру (null — кадр без таких плиток): для виміру його пам'яті. */
+let lastJxl: JxlDecoder | null = null;
 
 const OUT_OF_MEMORY = /allocation failed|out of memory|invalid (typed )?array( buffer)? length|cannot allocate/i;
 
@@ -37,7 +41,7 @@ function init(base: string): Promise<Engine> {
       loadCatalog(files),
       Tetra3.load(wasmUrl, () => files.fetch("tetra3.db"), files.tetra3Version),
     ]);
-    return { catalog, lines, tetra3, fovRange: files.tetra3Fov, jxl: () => JxlDecoder.load(jxlUrl) };
+    return { catalog, lines, tetra3, fovRange: files.tetra3Fov, jxl: async () => (lastJxl = await JxlDecoder.load(jxlUrl)) };
   })();
   engine.catch(() => (engine = null)); // наступна спроба — з нуля
   return engine;
@@ -52,9 +56,17 @@ async function handle(msg: Request): Promise<unknown> {
     case "process": {
       if (!engine) throw new Error("Рушій не ініціалізовано");
       let thumb: Blob | null = null, display: Blob | null = null;
-      const result = await process(await engine, msg.buf, msg.name, msg.mime, msg.params,
+      const e = await engine;
+      setMaxMegapixels(msg.maxMp);
+      lastJxl = null;
+      const result = await process(e, msg.buf, msg.name, msg.mime, msg.params,
         { display: msg.display, done: (t, d) => ((thumb = t), (display = d)) });
-      return { result, thumb, display } satisfies ProcessReply;
+      const { width, height } = result.image;
+      const kind: FrameKind = result.image.kind === "raster" ? "raster" : lastJxl ? "dng-jxl" : "dng";
+      const wasm = e.tetra3.memoryBytes + ((lastJxl as JxlDecoder | null)?.peakBytes ?? 0);
+      lastJxl = null;
+      const stats = { width, height, kind, memory_mb: estimateMemoryMb((width * height) / 1e6, kind), wasm_mb: Math.round(wasm / 2 ** 20) };
+      return { result, thumb, display, stats } satisfies ProcessReply;
     }
     case "reobserve":
       return reobserve(msg.result, msg.params);

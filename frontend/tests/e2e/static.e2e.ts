@@ -73,14 +73,19 @@ const count = (p: Page, store: string) => p.evaluate((store) => new Promise<numb
   };
 }), store);
 
-type JobRow = { id: string; filename: string; status: string; started?: string; error?: string; attempts?: number };
+type Stats = { width: number; height: number; kind: string; memory_mb: number; wasm_mb: number; engine_s: number; process_s: number };
+type JobRow = {
+  id: string; filename: string; status: string; started?: string; error?: string; attempts?: number;
+  stats?: Stats; frame?: { width: number; height: number }; sizes?: { original: number; copies: number; result: number };
+};
 const jobs = (p: Page) => p.evaluate(() => new Promise<JobRow[]>((res, rej) => {
   const r = indexedDB.open("skylabel");
   r.onerror = () => rej(r.error);
   r.onsuccess = () => {
     const q = r.result.transaction("jobs").objectStore("jobs").getAll();
     q.onsuccess = () => res(q.result.map((j: JobRow) =>
-      ({ id: j.id, filename: j.filename, status: j.status, started: j.started, error: j.error, attempts: j.attempts })));
+      ({ id: j.id, filename: j.filename, status: j.status, started: j.started, error: j.error, attempts: j.attempts,
+        stats: j.stats, frame: j.frame, sizes: j.sizes })));
   };
 }));
 
@@ -229,6 +234,64 @@ test("лінійний DNG (як Samsung Expert RAW): JPEG XL у браузер�
   assert.equal(thumb, 320);
   const [orig] = await Promise.all([p.waitForEvent("download"), p.click('a.btn:has-text("Оригінал")')]);
   assert.equal(readFileSync((await orig.path())!).length, readFileSync(DNG).length);
+  // Пам'ять обробки: оцінка за розміром і виміряна пам'ять WASM (tetra3 і декодер JPEG XL)
+  const [{ stats, frame }] = await jobs(p);
+  assert.equal(frame, undefined, "розмір DNG до обробки невідомий");
+  assert.equal(stats?.kind, "dng-jxl");
+  assert.deepEqual([stats?.width, stats?.height, stats?.memory_mb], [3000, 4000, 60 + 12 * 90]);
+  assert.ok(stats!.wasm_mb > 300, `WASM ${stats!.wasm_mb} МБ`); // декодер тримає ~27 байтів на піксель
+  assert.match(await p.$eval(".panel", (e) => e.textContent ?? ""), /Обробка в браузері.*лінійний DNG, JPEG XL/);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test("пам'ять і сховище: межа кадру, оцінки, межа сховища видаляє найстаріші кадри", async () => {
+  // Межа сховища — крихітна (не з меню): після кожного кадру лишається лише щойно оброблений
+  const { ctx, problems, page } = await context(() => localStorage.setItem("astro-storage-limit-mb", "0.001"));
+  const p = await page();
+  await p.click("#btn-help");
+  const auto = await p.$eval("#max-mp option[value='']", (o) => o.textContent ?? "");
+  assert.match(auto, /^Автоматично — \d+ Мп$/);
+  await p.selectOption("#max-mp", "12");
+  assert.match(await p.$eval("#help", (e) => e.textContent ?? ""), /Кадр 12 Мп потребує на піку обробки до ~600 МБ/);
+  assert.equal(await p.$("#help .setting-note .warn"), null);
+  await p.selectOption("#max-mp", "200");
+  assert.ok(await p.$("#help .setting-note .warn"), "попередження: більше за автоматичну межу");
+  assert.equal(await p.evaluate(() => localStorage.getItem("astro-max-mp")), "200");
+  await p.waitForFunction(() => /Кадрів: 0/.test(document.querySelector("#help .storage-usage")?.textContent ?? ""));
+  await p.keyboard.press("Escape");
+
+  // Межа нижча за кадр (12 Мп): відмова ще до обробки, з поясненням, де її змінити
+  await p.evaluate(() => localStorage.setItem("astro-max-mp", "5"));
+  await upload(p, "a.jpg");
+  await waitStatuses(p, { "a.jpg": "failed" });
+  assert.match((await jobs(p))[0].error ?? "", /вибрана межа — 5 Мп.*в довідці/);
+
+  await p.evaluate(() => localStorage.removeItem("astro-max-mp"));
+  await upload(p, "b.jpg");
+  // Розмір растрового кадру відомий одразу (із заголовка): екран обробки показує оцінку пам'яті
+  await p.waitForSelector(".pending-memory", { timeout: 30_000 });
+  assert.match(await p.$eval(".pending-memory", (e) => e.textContent ?? ""), /3000×4000 \(12,0 Мп\).*~600 МБ/);
+  // Після b старіший a видалено межею сховища
+  await waitStatuses(p, { "b.jpg": "done" });
+  const [b] = await jobs(p);
+  assert.deepEqual(b.frame, { width: 3000, height: 4000 });
+  assert.equal(b.stats?.kind, "raster");
+  assert.equal(b.stats?.memory_mb, 60 + 12 * 45);
+  assert.ok(b.stats!.wasm_mb > 20 && b.stats!.process_s > 0, JSON.stringify(b.stats));
+  assert.ok(b.sizes!.original === 0 && b.sizes!.copies > 0 && b.sizes!.result > 0, JSON.stringify(b.sizes));
+  await p.waitForSelector('.toast:has-text("Межа сховища")');
+
+  await upload(p, "c.jpg");
+  await waitStatuses(p, { "c.jpg": "done" });
+  for (const store of ["files", "previews", "thumbs", "results"]) assert.equal(await count(p, store), store === "files" ? 0 : 1, store);
+  await p.click("#btn-help");
+  await p.waitForFunction(() => /Кадрів: 1, разом/.test(document.querySelector("#help .storage-usage")?.textContent ?? ""));
+  // Без межі нічого не видаляється
+  await p.selectOption("#storage-limit", "");
+  await p.keyboard.press("Escape");
+  await upload(p, "d.jpg");
+  await waitStatuses(p, { "c.jpg": "done", "d.jpg": "done" });
   assert.deepEqual(problems, []);
   await ctx.close();
 });

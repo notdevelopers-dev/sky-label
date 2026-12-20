@@ -64,6 +64,11 @@ function wasiImports(mem: () => WebAssembly.Memory) {
 export class Tetra3 {
   private constructor(private x: Exports, readonly stars: number) {}
 
+  /** Скільки пам'яті зараз займає модуль (з базою), байтів. */
+  get memoryBytes(): number {
+    return this.x.memory.buffer.byteLength;
+  }
+
   /**
    * wasmUrl — адреса з хешем від Vite (тож кеш без перевірок); db — завантаження бази.
    * dbVersion — версія tetra3rs, якою зібрано базу (manifest.json): якщо модуль іншої версії,

@@ -12,7 +12,7 @@ import "./styles/responsive.css";
 import { api, STATIC, type Health, type Job } from "./api";
 import { addCredits } from "./credits";
 import { renderJobList } from "./jobList";
-import { help, initLayout, narrow, setPanel, setSide, toggleFullscreen, toggleNight, ui, viewerButtons } from "./layout";
+import { help, initLayout, toast, narrow, setPanel, setSide, toggleFullscreen, toggleNight, ui, viewerButtons } from "./layout";
 import { ResultPanel } from "./panels";
 import { setHome } from "./place";
 import { failedScreen, notFoundScreen, pendingScreen, unsupportedScreen, updatePending, welcomeScreen } from "./screens";
@@ -195,4 +195,9 @@ function start() {
   refreshJobs().then(() => openJob(routeId()));
   // Статична версія: кадри змінила інша вкладка
   addEventListener("skylabel:changed", () => void refreshJobs());
+  // Статична версія: кадри понад межу сховища видалено
+  addEventListener("skylabel:pruned", (e) => {
+    const n = (e as CustomEvent<number>).detail;
+    toast(`Межа сховища: видалено найстаріші кадри (${n})`);
+  });
 }

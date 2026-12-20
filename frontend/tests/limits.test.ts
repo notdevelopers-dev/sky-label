@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { checkPixels, imageSize, maxMegapixels } from "../src/engine/limits";
+import { autoMegapixels, checkPixels, estimateMemoryMb, imageSize, maxMegapixels, setMaxMegapixels } from "../src/engine/limits";
 
 const bytes = (...parts: (number[] | Uint8Array)[]) => {
   const out: number[] = [];
@@ -79,6 +79,33 @@ test("межа мегапікселів за пам'яттю пристрою", 
     assert.doesNotThrow(() => checkPixels(8064, 6048));
     assert.throws(() => checkPixels(12000, 9000), /108 Мп.*межа для пристрою — 50 Мп/);
   });
+});
+
+test("межа, вибрана користувачем, замінює автоматичну — і вниз, і вгору", () => {
+  withDeviceMemory(4, () => {
+    try {
+      setMaxMegapixels(24);
+      assert.equal(maxMegapixels(), 24);
+      assert.equal(autoMegapixels(), 50);
+      assert.throws(() => checkPixels(8064, 6048), /49 Мп.*вибрана межа — 24 Мп.*в довідці/);
+      setMaxMegapixels(200);
+      assert.doesNotThrow(() => checkPixels(16320, 12240)); // 200 Мп
+      setMaxMegapixels(null);
+      assert.equal(maxMegapixels(), 50);
+      setMaxMegapixels(0); // нуль чи від'ємне — як «автоматично»
+      assert.equal(maxMegapixels(), 50);
+    } finally {
+      setMaxMegapixels(null);
+    }
+  });
+});
+
+test("оцінка пам'яті: база плюс байти на піксель", () => {
+  assert.equal(estimateMemoryMb(0, "raster"), 60);
+  assert.equal(estimateMemoryMb(12, "raster"), 60 + 12 * 45);
+  assert.equal(estimateMemoryMb(12, "dng-jxl"), 60 + 12 * 90);
+  // DNG з JPEG XL дорожчий за растр того ж розміру
+  assert.ok(estimateMemoryMb(50, "dng-jxl") > estimateMemoryMb(50, "raster"));
 });
 
 test("GIF, BMP, AVIF, HEIC: розмір із заголовка (файли з make_fixtures.py)", () => {

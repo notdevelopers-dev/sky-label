@@ -15,15 +15,55 @@ export const OBSERVE_TIMEOUT_S = 60;
 export const IDLE_RELEASE_MS = 2 * 60_000;
 
 /**
- * Найбільший кадр у мегапікселях для цього пристрою. Пошук зір тримає ~16 байтів на піксель,
- * декодування — ще ~12, показ кадру на сторінці — 4: на 50 Мп це вже ~1,5 ГБ на піку.
- * Бюджет — чверть пам'яті пристрою (navigator.deviceMemory є в Chrome і Edge, округлений до 8 ГБ).
+ * Автоматична межа кадру в мегапікселях для цього пристрою. Живі дані обробки — ~32 байти на піксель
+ * (пошук зір 16, декодування 12, показ кадру на сторінці 4), на 50 Мп це ~1,5 ГБ: бюджет — чверть пам'яті
+ * пристрою (navigator.deviceMemory є в Chrome і Edge, округлений до 8 ГБ). Разом зі сміттям, яке браузер
+ * ще не прибрав, пам'яті займається більше (BYTES_PER_PIXEL), але під тиском він прибирає його раніше.
  * Де браузер її не повідомляє (Safari, Firefox) — 50 Мп: так проходять 48-мегапіксельні кадри iPhone.
  */
-export function maxMegapixels(): number {
-  const gb = (globalThis.navigator as { deviceMemory?: number } | undefined)?.deviceMemory;
+export function autoMegapixels(): number {
+  const gb = deviceMemoryGb();
   if (!gb) return 50;
   return Math.min(100, Math.max(12, Math.round(gb * 12.5)));
+}
+
+/** Пам'ять пристрою в ГБ, як її повідомляє браузер (лише Chrome і Edge, не більше 8); null — не повідомляє. */
+export function deviceMemoryGb(): number | null {
+  return (globalThis.navigator as { deviceMemory?: number } | undefined)?.deviceMemory || null;
+}
+
+/** Ключ localStorage, де головний потік тримає межу, вибрану користувачем (null — автоматична). */
+export const MAX_MP_KEY = "astro-max-mp";
+/** Межі, які можна вибрати в довідці. */
+export const MP_CHOICES = [12, 16, 24, 32, 50, 75, 100, 150, 200];
+
+/** Межа, вибрана користувачем, для обробника (у Worker немає localStorage: її передає local.ts). */
+let userMegapixels: number | null = null;
+export function setMaxMegapixels(mp: number | null | undefined): void {
+  userMegapixels = mp && mp > 0 ? mp : null;
+}
+
+/** Найбільший кадр у мегапікселях: вибраний користувачем або автоматичний. */
+export function maxMegapixels(): number {
+  return userMegapixels ?? autoMegapixels();
+}
+
+/** Ключ localStorage з межею сховища для кадрів, МБ (null — без межі): понад неї найстаріші кадри видаляються. */
+export const STORAGE_LIMIT_KEY = "astro-storage-limit-mb";
+export const STORAGE_CHOICES = [100, 250, 500, 1000, 2000];
+
+/** Пам'ять, без якої обробник не обходиться: каталог, база tetra3 і модулі WASM. */
+export const BASE_MEMORY_MB = 60;
+/** Байтів на піксель на піку обробки: растр (JPG, PNG…), лінійний DNG без стиснення чи з LJPEG і DNG
+ *  з JPEG XL (модуль декодера сам тримає ~27 байтів на піксель, поки не віддасть кадр). Виміряно як приріст
+ *  пам'яті процесів Chromium (RSS) на 12-Мп кадрах: JPG — 390–610 МБ, DNG — 470–880, DNG з JPEG XL — 650–1140.
+ *  Розкид — від того, коли спрацює збирач сміття; оцінка бере верхній край. */
+export const BYTES_PER_PIXEL = { raster: 45, dng: 70, "dng-jxl": 90 } as const;
+export type FrameKind = keyof typeof BYTES_PER_PIXEL;
+
+/** Оцінка пам'яті на піку обробки кадру, МБ. */
+export function estimateMemoryMb(megapixels: number, kind: FrameKind): number {
+  return Math.round(BASE_MEMORY_MB + megapixels * BYTES_PER_PIXEL[kind]);
 }
 
 /** Розмір кадру із заголовка JPEG, PNG, WebP, GIF, BMP чи AVIF/HEIC — без декодування.
@@ -96,12 +136,14 @@ export class UnsupportedImage extends Error {
   override name = "UnsupportedImage";
 }
 
-/** Помилка, якщо кадр завеликий для цього пристрою. */
+/** Помилка, якщо кадр завеликий для цього пристрою (чи для межі, вибраної користувачем). */
 export function checkPixels(width: number, height: number): void {
   const mp = (width * height) / 1e6;
   const max = maxMegapixels();
   if (mp > max)
     throw new UnsupportedImage(
-      `Кадр ${width}×${height} (${mp.toFixed(0)} Мп) завеликий для обробки в цьому браузері: межа для пристрою — ${max} Мп. ` +
-      "Зменшіть фото (для пошуку зір вистачає 12–24 Мп) або скористайтеся серверною версією.");
+      `Кадр ${width}×${height} (${mp.toFixed(0)} Мп) завеликий для обробки в цьому браузері: ` +
+      (userMegapixels ? `вибрана межа — ${max} Мп` : `межа для пристрою — ${max} Мп`) + ". " +
+      "Зменшіть фото (для пошуку зір вистачає 12–24 Мп), змініть межу в довідці («Пам'ять і сховище») " +
+      "або скористайтеся серверною версією.");
 }

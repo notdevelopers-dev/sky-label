@@ -42,6 +42,9 @@ function compile(url: string): Promise<WebAssembly.Module> {
 export class JxlDecoder {
   private constructor(private x: Exports | null, private readonly mod: WebAssembly.Module) {}
 
+  /** Найбільша пам'ять модуля за час роботи, байтів (лінійна пам'ять WASM лише росте, поки її не звільнити). */
+  peakBytes = 0;
+
   /** url — адреса jxl.wasm (у збірці — з хешем від Vite, у Node — шлях до файлу). */
   static async load(url: string): Promise<JxlDecoder> {
     const mod = await compile(url);
@@ -64,6 +67,7 @@ export class JxlDecoder {
       }
       const width = x.jxl_width(), height = x.jxl_height(), channels = x.jxl_channels();
       const data = new Uint16Array(x.memory.buffer, x.jxl_out(), width * height * channels).slice();
+      this.peakBytes = Math.max(this.peakBytes, x.memory.buffer.byteLength);
       return { width, height, channels, bits: x.jxl_bits(), data };
     } catch (e) {
       if (e instanceof WebAssembly.RuntimeError) {

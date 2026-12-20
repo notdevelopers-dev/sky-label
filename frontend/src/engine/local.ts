@@ -1,9 +1,10 @@
 // Статична версія: той самий інтерфейс, що й HTTP API сервера (api.ts), але все в браузері.
 // Кадри й результати — в IndexedDB, обробка — у Web Worker (worker.ts), по одному кадру за раз.
 
-import type { Backend, Health, Job, ObservationUpdate, Result } from "../api";
+import type { Backend, FrameStats, Health, Job, ObservationUpdate, Result, StorageUsage } from "../api";
 import { ApiError } from "../errors";
-import { IDLE_RELEASE_MS, JOB_TIMEOUT_S, MAX_FILE_MB, OBSERVE_TIMEOUT_S } from "./limits";
+import { IDLE_RELEASE_MS, imageSize, JOB_TIMEOUT_S, MAX_FILE_MB, MAX_MP_KEY, OBSERVE_TIMEOUT_S, STORAGE_LIMIT_KEY } from "./limits";
+import { load } from "../storage";
 import { DEFAULT_LOCATION, isoUtc, type Params } from "./common";
 import { parseParams } from "./params";
 import { newId } from "./support";
@@ -16,7 +17,16 @@ const DB_NAME = "skylabel";
 
 /** attempts — скільки разів кадр брали в обробку (див. MAX_ATTEMPTS). Результат лежить окремо
  *  (сховище results): список кадрів опитується часто, і клонувати всі результати щоразу не треба. */
-type StoredJob = Omit<Job, "links" | "result"> & { mime: string; attempts?: number; keep_original?: boolean };
+type StoredJob = Omit<Job, "links" | "result"> & { mime: string; attempts?: number; keep_original?: boolean; sizes?: Sizes };
+
+/** Скільки кадр займає в сховищі, байтів: оригінал, копія для показу з мініатюрою, результат (приблизно —
+ *  довжина JSON). Кадри, збережені до появи цього поля, міряються під час читання (measure). */
+interface Sizes {
+  original: number;
+  copies: number;
+  result: number;
+}
+const total = (z: Sizes) => z.original + z.copies + z.result;
 
 /** Кадр, на якому обробка двічі обірвалася разом із вкладкою, більше не береться: інакше вкладка, якій
  * не вистачає на нього пам'яті, падала б при кожному відкритті сторінки. */
@@ -288,15 +298,23 @@ async function run(id: string) {
   let result: Result | undefined;
   let thumb: Blob | null = null, display: Blob | null = null;
   const keep = keepsOriginal(job);
+  let fileSize = 0;
   try {
     const file = await getFile(id);
     if (!file) throw new Error("Файл кадру зник зі сховища браузера");
+    fileSize = file.size;
+    const t0 = performance.now();
     await init();
+    const t1 = performance.now();
     const buf = await file.arrayBuffer();
-    ({ result, thumb, display } = await call<ProcessReply>({
+    let stats: ProcessReply["stats"];
+    ({ result, thumb, display, stats } = await call<ProcessReply>({
       type: "process", buf, name: job.filename, mime: job.mime, params: job.params as Params, display: !keep || needsDisplay(job),
+      maxMp: load<number | null>(MAX_MP_KEY, null),
     } as Omit<Request, "seq">, [buf], JOB_TIMEOUT_S));
-    patch = { status: "done", error: null };
+    const secs = (ms: number) => Math.round(ms) / 1000;
+    const full: FrameStats = { ...stats, engine_s: secs(t1 - t0), process_s: secs(performance.now() - t1) };
+    patch = { status: "done", error: null, stats: full };
   } catch (e) {
     if (e instanceof EngineUnavailable) {
       await updateJob(id, (j) => (j.status === "running" ? { ...j, status: "queued", started: null, attempts: (j.attempts ?? 1) - 1 } : null));
@@ -308,15 +326,86 @@ async function run(id: string) {
   }
   const finish = (p: Partial<StoredJob>, x: JobExtras) =>
     updateJob(id, (j) => (j.status === "running" ? { ...j, ...p, finished: now() } : null), x);
+  const original = keep ? fileSize : 0;
   try {
     // Оригінал, який не просили зберігати, зникає разом із записом результату (одна транзакція)
-    await finish(patch, { result, thumb, display, dropFile: !keep });
+    const sizes: Sizes = { original, copies: (thumb?.size ?? 0) + (display?.size ?? 0), result: result ? JSON.stringify(result).length : 0 };
+    await finish({ ...patch, sizes }, { result, thumb, display, dropFile: !keep });
   } catch (e) {
     // Результат не вліз у сховище — зберегти хоча б причину
-    await finish({ status: "failed", error: isQuota(e) ? NO_SPACE : `Не вдалося зберегти результат: ${(e as Error).message}` },
-      { result: null, dropFile: !keep }).catch(() => {});
+    await finish({ status: "failed", error: isQuota(e) ? NO_SPACE : `Не вдалося зберегти результат: ${(e as Error).message}`,
+      sizes: { original, copies: 0, result: 0 } }, { result: null, dropFile: !keep }).catch(() => {});
   }
   if (!keep) forgetUrls(id); // blob-адреса оригіналу тримала б його в пам'яті вкладки
+  await prune(id).catch((e) => console.error(e));
+}
+
+// ---------------------------------------------------------------- місце в сховищі
+
+/** Розміри кадру, збереженого до появи поля sizes: прочитати з усіх сховищ. */
+function measure(id: string): Promise<Sizes> {
+  return tx(["files", "thumbs", "previews", "results"], "readonly", (t) => {
+    const r = ["files", "thumbs", "previews", "results"].map((s) => t.objectStore(s).get(id));
+    const size = (i: number) => (r[i].result as Blob | undefined)?.size ?? 0;
+    return () => ({ original: size(0), copies: size(1) + size(2), result: r[3].result ? JSON.stringify(r[3].result).length : 0 });
+  });
+}
+
+const sizesOf = (j: StoredJob) => j.sizes ?? measure(j.id);
+
+/** Видалити кадр з усіх сховищ (і зупинити обробку, якщо це він). */
+async function erase(id: string) {
+  await tx(ALL_STORES, "readwrite", (t) => {
+    for (const s of ALL_STORES) t.objectStore(s).delete(id);
+    return () => undefined;
+  });
+  if (currentJob === id) stopWorker("Кадр видалено");
+  forgetUrls(id);
+}
+
+/**
+ * Межа сховища (STORAGE_LIMIT_KEY, МБ): поки кадри разом займають більше, видаляти найстаріші оброблені.
+ * Кадри в черзі й в обробці не чіпаються, як і keep — щойно оброблений (інакше великий кадр
+ * зник би одразу після обробки). Повертає, скільки кадрів видалено; сторінка дізнається з події
+ * skylabel:pruned (detail — кількість).
+ */
+async function prune(keep?: string): Promise<number> {
+  const limitMb = load<number | null>(STORAGE_LIMIT_KEY, null);
+  if (!limitMb) return 0;
+  const jobs = await allJobs();
+  const sizes = await Promise.all(jobs.map(sizesOf));
+  let used = sizes.reduce((a, z) => a + total(z), 0);
+  const limit = limitMb * 1024 * 1024;
+  const old = jobs.map((j, i) => ({ j, size: total(sizes[i]) }))
+    .filter(({ j }) => (j.status === "done" || j.status === "failed") && j.id !== keep)
+    .sort((a, b) => a.j.created.localeCompare(b.j.created));
+  let removed = 0;
+  for (const { j, size } of old) {
+    if (used <= limit) break;
+    await erase(j.id);
+    used -= size;
+    removed++;
+  }
+  if (removed) {
+    changed();
+    dispatchEvent(new CustomEvent("skylabel:pruned", { detail: removed }));
+  }
+  return removed;
+}
+
+async function storageUsage(): Promise<StorageUsage> {
+  const jobs = await allJobs();
+  const sizes = await Promise.all(jobs.map(sizesOf));
+  const sum = (k: keyof Sizes) => sizes.reduce((a, z) => a + z[k], 0);
+  let usage: number | null = null, quota: number | null = null;
+  try {
+    const e = await navigator.storage?.estimate?.();
+    usage = e?.usage ?? null;
+    quota = e?.quota ?? null;
+  } catch {
+    /* браузер не повідомляє */
+  }
+  return { jobs: jobs.length, originals: sum("original"), copies: sum("copies"), results: sum("result"), usage, quota };
 }
 
 const now = () => isoUtc(new Date());
@@ -360,7 +449,7 @@ async function withLinks(j: StoredJob, result?: Result | null): Promise<Job> {
     original = preview = await blobUrl(urls, j.id, getFile);
   }
   const thumb = finished ? await blobUrl(thumbUrls, j.id, getThumb) : "";
-  const { mime: _mime, keep_original: _keep, ...rest } = j;
+  const { mime: _mime, keep_original: _keep, sizes: _sizes, ...rest } = j;
   return {
     ...rest, ...(result !== undefined ? { result } : {}),
     links: { self: `#/${j.id}`, preview, original, ...(thumb ? { thumb } : {}) },
@@ -511,13 +600,8 @@ export const localApi = {
     const j = await getJob(id);
     if (!j) throw new ApiError("Задачу не знайдено");
     // Можна видалити й кадр в обробці: результат, коли буде, просто нікуди записати (updateJob не воскрешає)
-    await tx(ALL_STORES, "readwrite", (t) => {
-      for (const s of ALL_STORES) t.objectStore(s).delete(id);
-      return () => undefined;
-    });
+    await erase(id);
     changed();
-    if (currentJob === id) stopWorker("Кадр видалено");
-    forgetUrls(id);
   },
 
   async observe(id: string, body: ObservationUpdate): Promise<Job> {
@@ -554,9 +638,12 @@ export const localApi = {
     delete fields.keep_original;
     const params = parseParams(fields);
     const id = newId();
+    // Розмір кадру із заголовка: екран обробки покаже, скільки пам'яті знадобиться
+    const frame = imageSize(await file.slice(0, 1 << 20).arrayBuffer().catch(() => new ArrayBuffer(0)));
     const job: StoredJob = {
       id, filename: file.name, original: file.name, mime: file.type, status: "queued", created: now(),
       started: null, finished: null, error: null, params: params as Record<string, number | string>, keep_original: keep,
+      sizes: { original: file.size, copies: 0, result: 0 }, ...(frame ? { frame } : {}),
     };
     try {
       // Файл і задача — однією транзакцією: або є обидва, або жодного
@@ -574,6 +661,9 @@ export const localApi = {
     kick();
     return withLinks(job);
   },
+
+  storage: storageUsage,
+  prune: () => prune(),
 };
 
 /** «@backend» статичної збірки (vite.config.js). */
