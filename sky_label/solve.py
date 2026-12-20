@@ -238,6 +238,13 @@ def refine(init: InitialSolution, dets: np.ndarray, cat: StarCatalog, epoch_year
     bright = cat.mag <= mag_limit
     idx_all = np.nonzero(bright)[0]
     ra_all, dec_all = cat.positions_at(epoch_year, bright)
+    # Компоненти подвійних, яким HYG дає однакові координати (Alula Australis і B): лишити яскравішу
+    # (за рівності — меншу за номером), інакше пару з точкою на кадрі «виграє» котрась випадково.
+    # Те саме робить refine.ts — інакше сервер і статична версія розходяться в in_fit.
+    order = np.lexsort((idx_all, cat.mag[idx_all]))
+    _, first = np.unique(np.column_stack([ra_all, dec_all])[order], axis=0, return_index=True)
+    keep = np.sort(order[first])
+    idx_all, ra_all, dec_all = idx_all[keep], ra_all[keep], dec_all[keep]
     det_xy = dets[:, :2]
     wcs = init.wcs
     # Радіус пошуку пар лише звужується: початкове наближення не гірше за цей допуск

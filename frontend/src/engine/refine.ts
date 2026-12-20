@@ -51,9 +51,20 @@ function match(cx: number[], cy: number[], dx: number[], dy: number[], radius: n
 
 export function refine(init: InitialSolution, dets: Detection[], cat: StarCatalog, epoch: number,
   width: number, height: number, magLimit = 7.5): Solution | null {
-  const idxAll: number[] = [];
-  for (let i = 0; i < cat.length; i++) if (cat.mag[i] <= magLimit) idxAll.push(i);
-  const { ra: raAll, dec: decAll } = cat.positionsAt(epoch, idxAll);
+  const bright: number[] = [];
+  for (let i = 0; i < cat.length; i++) if (cat.mag[i] <= magLimit) bright.push(i);
+  const pos = cat.positionsAt(epoch, bright);
+  // Компоненти подвійних, яким HYG дає однакові координати (Alula Australis і B): лишити яскравішу
+  // (за рівності — меншу за номером), інакше пару з точкою на кадрі «виграє» котрась випадково.
+  // Те саме робить solve.refine — інакше сервер і статична версія розходяться в in_fit.
+  const best = new Map<string, number>();
+  bright.forEach((c, k) => {
+    const key = `${pos.ra[k]},${pos.dec[k]}`;
+    const o = best.get(key);
+    if (o === undefined || cat.mag[c] < cat.mag[bright[o]]) best.set(key, k);
+  });
+  const keep = [...best.values()].sort((a, b) => a - b);
+  const idxAll = keep.map((k) => bright[k]), raAll = keep.map((k) => pos.ra[k]), decAll = keep.map((k) => pos.dec[k]);
   const dx = dets.map((d) => d[0]), dy = dets.map((d) => d[1]);
   let wcs = init.wcs;
   const radius0 = Math.max(8, 0.006 * Math.hypot(width, height));

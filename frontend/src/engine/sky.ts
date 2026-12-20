@@ -17,7 +17,27 @@ const BODIES: [string, A.Body][] = [
   ["Sun", A.Body.Sun],
 ];
 const NO_REFRACTION = "";
-const REFRACTION = "normal";
+// Рефракція — як у сервера (skyfield.earthlib.refract, 10 °C, 1010 мбар), а не модель astronomy-engine:
+// та під горизонтом не обнуляється (−16° давало б +0,5°), і висоти двох версій розходилися б.
+const TEMPERATURE_C = 10, PRESSURE_MBAR = 1010;
+
+function refraction(alt: number): number {
+  if (!(alt >= -1 && alt <= 89.9)) return 0;
+  const r = 0.016667 / Math.tan(((alt + 7.31 / (alt + 4.4)) * Math.PI) / 180);
+  return r * ((0.28 * PRESSURE_MBAR) / (TEMPERATURE_C + 273));
+}
+
+/** Геометрична висота → видима (з рефракцією), ітераціями, як skyfield. */
+export function refract(alt: number): number {
+  let a = alt;
+  for (let i = 0; i < 100; i++) {
+    const next = alt + refraction(a);
+    const done = !(Math.abs(next - a) > 3e-5);
+    a = next;
+    if (done) break;
+  }
+  return a;
+}
 
 const rnd = (v: number, n: number) => Math.round(v * 10 ** n) / 10 ** n;
 
@@ -39,8 +59,7 @@ function altaz(ctx: Ctx, ra: number, dec: number): [number, number, number] {
   const [x, y, z] = unitVector(ra, dec);
   const hv = A.RotateVector(ctx.toHor, new A.Vector(x, y, z, ctx.time));
   const geo = A.HorizonFromVector(hv, NO_REFRACTION);
-  const refr = A.HorizonFromVector(hv, REFRACTION);
-  return [geo.lat, refr.lat, geo.lon];
+  return [geo.lat, refract(geo.lat), geo.lon];
 }
 
 /** Висота й азимут → напрямок J2000 (RA, Dec). */
@@ -70,7 +89,6 @@ export function bodies(wcs: SipWcs, width: number, height: number, when: Date, p
     // Видиме положення на дату — для висоти й азимута
     const app = A.Equator(body, ctx.time, ctx.observer, true, true);
     const hor = A.Horizon(ctx.time, ctx.observer, app.ra, app.dec, NO_REFRACTION);
-    const horR = A.Horizon(ctx.time, ctx.observer, app.ra, app.dec, REFRACTION);
     let mag: number | null = null;
     if (name !== "Moon" && name !== "Sun") {
       try {
@@ -91,7 +109,7 @@ export function bodies(wcs: SipWcs, width: number, height: number, when: Date, p
     }
     out.push({
       name, x: rnd(x, 2), y: rnd(y, 2), ra_deg: rnd(ra, 5), dec_deg: rnd(dec, 5),
-      distance_au: rnd(eq.dist, 5), alt_deg: rnd(hor.altitude, 3), alt_refracted_deg: rnd(horR.altitude, 3),
+      distance_au: rnd(eq.dist, 5), alt_deg: rnd(hor.altitude, 3), alt_refracted_deg: rnd(refract(hor.altitude), 3),
       az_deg: rnd(hor.azimuth, 3), mag, nearest_detection: nearest,
     });
   }

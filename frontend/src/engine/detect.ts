@@ -245,6 +245,6 @@ export function detect(gray: Float32Array | null, w: number, h: number, rgba?: U
     }
     out.push([x + sx / flux, y + sy / flux, flux, peak]);
   }
-  out.sort((a, b) => b[2] - a[2]);
+  out.sort((a, b) => b[2] - a[2]); // стійке (ES2019), як argsort(kind="stable") у stars.py
   return out.slice(0, maxSources);
 }

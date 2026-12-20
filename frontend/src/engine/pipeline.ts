@@ -5,7 +5,7 @@ import type { Result } from "../api";
 import { J2000_YEAR, type ConstellationLines, type StarCatalog } from "./catalog";
 import { detect, type Detection } from "./detect";
 import { DEFAULT_LOCATION, isoUtc, type Params } from "./common";
-import { loadImage, type ImageMeta } from "./ingest";
+import { loadImage, type ImageMeta, type LoadedImage } from "./ingest";
 import { PointGrid } from "./linalg";
 import { starsInFrame } from "./projection";
 import { describe, refine, type Solution } from "./refine";
@@ -68,6 +68,18 @@ export async function process(engine: Engine, buf: ArrayBuffer, name: string, ty
   const im = await loadImage(buf, name, type);
   lap("load_s");
   onPreview?.();
+  return processImage(engine, im, p, timings);
+}
+
+/** Обробка вже декодованого кадру. Окремо від process, щоб у Node (check_parity.py) подати ті самі
+ * пікселі, що декодував Python, і порівнювати лише рушій. */
+export function processImage(engine: Engine, im: LoadedImage, p: Params, timings: Record<string, number> = {}): Result {
+  let t0 = performance.now();
+  const lap = (key: string) => {
+    const now = performance.now();
+    timings[key] = (now - t0) / 1000;
+    t0 = now;
+  };
   const when = p.time ?? im.meta.time_utc;
   const observation: Observation = {
     time_utc: when ?? null,

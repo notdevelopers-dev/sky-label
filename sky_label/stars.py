@@ -83,7 +83,8 @@ def detect(gray: np.ndarray, max_sources: int = 400, k_sigma: float = 5.0,
     ys, xs = np.nonzero(peaks)
     if ys.size == 0:
         return np.zeros((0, 4))
-    order = np.argsort(-smooth[ys, xs])[: max_sources * 8]
+    # Стійке сортування: рівні значення лишаються в порядку рядків, як у TS-двійника (detect.ts)
+    order = np.argsort(-smooth[ys, xs], kind="stable")[: max_sources * 8]
     ys, xs = ys[order], xs[order]
 
     sat_level = float(img.max()) * 0.98
@@ -91,7 +92,7 @@ def detect(gray: np.ndarray, max_sources: int = 400, k_sigma: float = 5.0,
     yy, xx = np.mgrid[-CORE_R:CORE_R + 1, -CORE_R:CORE_R + 1]
     for y, x in zip(ys, xs):
         core = resid[y - CORE_R:y + CORE_R + 1, x - CORE_R:x + CORE_R + 1]
-        w = np.clip(core, 0, None)
+        w = np.clip(core, 0, None).astype(np.float64)  # суми в double, як у TS: рівні потоки лишаються рівними
         flux = float(w.sum())
         if flux <= 0:
             continue
@@ -116,4 +117,4 @@ def detect(gray: np.ndarray, max_sources: int = 400, k_sigma: float = 5.0,
     if not out:
         return np.zeros((0, 4))
     arr = np.array(out)
-    return arr[np.argsort(-arr[:, 2])][:max_sources]
+    return arr[np.argsort(-arr[:, 2], kind="stable")][:max_sources]

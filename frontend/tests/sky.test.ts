@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { SipWcs } from "../src/engine/sip";
-import { bodies, horizontal, starAltaz } from "../src/engine/sky";
+import { bodies, horizontal, refract, starAltaz } from "../src/engine/sky";
 import { arcsec } from "./helpers";
 
 const ref = JSON.parse(readFileSync(new URL("./fixtures/sky.json", import.meta.url), "utf8"));
@@ -68,4 +68,12 @@ test("сітка висоти й азимута, центр і зеніт — я
       }
     });
   }
+});
+
+test("рефракція — як skyfield.earthlib.refract (10 °C, 1010 мбар), під горизонтом нуль", () => {
+  // Значення порахував skyfield 1.x
+  const ref: [number, number][] = [[-30, -30], [-1.5, -1.5], [-1, -0.3454003356405495], [-0.5, 0.06123741935336713],
+    [0, 0.4819388815393739], [0.5, 0.9162549710015013], [2, 2.2823165735369657], [10, 10.089051704734514],
+    [45, 45.01655986083187], [80, 80.0029099409769], [89.95, 89.95]];
+  for (const [alt, want] of ref) assert.ok(Math.abs(refract(alt) - want) < 1e-9, `${alt}° → ${refract(alt)} замість ${want}`);
 });
