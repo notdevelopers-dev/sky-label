@@ -1,4 +1,4 @@
-Ліцензії коду Rust у tetra3.wasm (генерує wasm/tetra3-web/licenses.py — не правити вручну).
+Ліцензії коду Rust у tetra3.wasm (генерує wasm/licenses.py — не правити вручну).
 
 == Стандартна бібліотека Rust (core, alloc, std) ==
 Ліцензія: MIT OR Apache-2.0 (обрано MIT) — https://github.com/rust-lang/rust

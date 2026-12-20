@@ -1,0 +1,21 @@
+# Декодер JPEG XL для лінійних DNG у статичній версії: модуль WebAssembly з простим C-ABI
+# (без wasm-bindgen). Збірка: ./build.sh → frontend/src/engine/jxl.wasm.
+[package]
+name = "jxl-web"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Без rayon: у браузері модуль працює в одному потоці (у Web Worker)
+jxl-oxide = { version = "=0.12.6", default-features = false }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

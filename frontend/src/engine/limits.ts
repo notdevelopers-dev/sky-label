@@ -1,8 +1,9 @@
 // Обмеження статичної версії: кадр обробляється на пристрої користувача, тож розмір кадру,
 // час і пам'ять треба тримати в межах, які витримає й телефон.
 
-/** Найбільший файл. JPG/PNG/HEIC навіть на 200 Мп — до ~60 МБ; більший файл — майже напевно не фото неба. */
-export const MAX_FILE_MB = 100;
+/** Найбільший файл. JPG/PNG/HEIC навіть на 200 Мп — до ~60 МБ, 48-мегапіксельний ProRAW — до ~100 МБ;
+ *  більший файл — майже напевно не фото неба. */
+export const MAX_FILE_MB = 150;
 
 /** Скільки секунд може тривати обробка одного кадру, перш ніж її зупинять (звичайно — 2–5 с на ПК). */
 export const JOB_TIMEOUT_S = 180;
@@ -89,12 +90,18 @@ export function imageSize(buf: ArrayBuffer): { width: number; height: number } |
   return null;
 }
 
+/** Файл, який не вдається прочитати чи обробити на цьому пристрої (формат, розмір, пошкодження), —
+ *  як UnsupportedImage у Python. Це не вада коду: обробник не пише для неї стек у консоль. */
+export class UnsupportedImage extends Error {
+  override name = "UnsupportedImage";
+}
+
 /** Помилка, якщо кадр завеликий для цього пристрою. */
 export function checkPixels(width: number, height: number): void {
   const mp = (width * height) / 1e6;
   const max = maxMegapixels();
   if (mp > max)
-    throw new Error(
+    throw new UnsupportedImage(
       `Кадр ${width}×${height} (${mp.toFixed(0)} Мп) завеликий для обробки в цьому браузері: межа для пристрою — ${max} Мп. ` +
       "Зменшіть фото (для пошуку зір вистачає 12–24 Мп) або скористайтеся серверною версією.");
 }

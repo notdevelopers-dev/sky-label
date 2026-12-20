@@ -24,7 +24,8 @@ export function addCredits(): void {
         ", © 2015 Olaf Frohn, BSD 3-Clause. Змінено: вершини прив'язано до зір HYG."),
       STATIC
         ? h("li", {}, "У браузері працюють ", link("https://github.com/ssmichael1/tetra3rs", "tetra3"),
-          " (MIT і Apache-2.0, у WebAssembly разом із бібліотеками Rust під MIT), ",
+          " (MIT і Apache-2.0), декодер JPEG XL для DNG ", link("https://github.com/tirr-c/jxl-oxide", "jxl-oxide"),
+          " (MIT; обидва у WebAssembly разом із бібліотеками Rust під MIT і BSD), ",
           link("https://github.com/cosinekitty/astronomy", "astronomy-engine"), " (© Don Cross, MIT) і ",
           link("https://github.com/MikeKovarik/exifr", "exifr"), " (© Mike Kovařík, MIT).")
         : h("li", {}, "Ефемерида JPL DE421 (NASA/JPL) через skyfield-data (MIT); розв'язувачі tetra3rs (MIT) і astrometry.net."),

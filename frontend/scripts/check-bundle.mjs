@@ -12,6 +12,8 @@ const BUDGET = {
   // Web Worker статичної версії: конвеєр, exifr, astronomy-engine
   worker: 90 * KB,
   wasm: 140 * KB,
+  // декодер JPEG XL (jxl-oxide): вантажиться лише тоді, коли відкрили DNG з такими плитками
+  jxl: 700 * KB,
 };
 
 const gz = (path) => gzipSync(readFileSync(path), { level: 9 }).length;
@@ -37,7 +39,12 @@ const stat = list("dist-static/assets");
 check("статична: JS головного потоку", sum(stat, /^(?!worker).*\.js$/), BUDGET.main);
 check("статична: CSS", sum(stat, /\.css$/), BUDGET.css);
 check("статична: worker", sum(stat, /^worker.*\.js$/), BUDGET.worker);
-check("статична: tetra3.wasm", sum(stat, /\.wasm$/), BUDGET.wasm);
+check("статична: tetra3.wasm", sum(stat, /^tetra3.*\.wasm$/), BUDGET.wasm);
+check("статична: jxl.wasm (лише для DNG)", sum(stat, /^jxl.*\.wasm$/), BUDGET.jxl);
+if (stat.some((f) => /\.wasm$/.test(f.name) && !/^(tetra3|jxl)/.test(f.name))) {
+  failed++;
+  console.log("✗ невідомий .wasm у збірці: додайте йому межу");
+}
 // exifr і конвеєр мають бути лише у worker (див. CLAUDE.md: імпорти рушія з головного потоку)
 for (const f of stat.filter((f) => /\.js$/.test(f.name) && !f.name.startsWith("worker"))) {
   const src = readFileSync(`dist-static/assets/${f.name}`, "utf8");

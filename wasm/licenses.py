@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Ліцензії Rust-коду, що потрапляє в tetra3.wasm → frontend/src/engine/tetra3.licenses.txt.
+"""Ліцензії Rust-коду, що потрапляє в модуль WebAssembly (tetra3.wasm, jxl.wasm) → *.licenses.txt.
 
-Обходить граф залежностей `cargo metadata` для wasm32-wasip1 лише звичайними (normal)
+Запускається з теки крейта (його build.sh); ціль береться з rust-toolchain.toml крейта.
+Обходить граф залежностей `cargo metadata` для цієї цілі лише звичайними (normal)
 ребрами: build-скрипти, dev-залежності й процедурні макроси (serde_derive, syn…) у .wasm
 не потрапляють, тож і в список теж. До кожного крейта береться текст його ліцензії з самого
-пакета (LICENSE*, COPYING*). Додаються стандартна бібліотека Rust і wasi-libc, які
-компілятор вбудовує в модуль. Вивід детермінований (без шляхів і дат): CI перезапускає
-build.sh і перевіряє, що закомічений файл не змінився.
+пакета (LICENSE*, COPYING*), а якщо там його немає — з wasm/licenses/<крейт>.txt. Додаються
+стандартна бібліотека Rust і її розподільник пам'яті (wasi-libc чи dlmalloc), які компілятор
+вбудовує в модуль. Вивід детермінований (без шляхів і дат): CI перезапускає build.sh і
+перевіряє, що закомічений файл не змінився.
 
-    python3 licenses.py [--out ../../frontend/src/engine/tetra3.licenses.txt]
+    cd wasm/tetra3-web && python3 ../licenses.py --out ../../frontend/src/engine/tetra3.licenses.txt
 """
 from __future__ import annotations
 
@@ -18,21 +20,32 @@ import subprocess
 import sys
 from pathlib import Path
 
+import tomllib
+
 HERE = Path(__file__).resolve().parent
-TARGET = "wasm32-wasip1"
 LICENSE_NAMES = ("license", "licence", "copying", "notice")
 
-# Код, який rustc вбудовує в модуль поза крейтами з Cargo.lock
-TOOLCHAIN = """\
+# Код, який rustc вбудовує в модуль поза крейтами з Cargo.lock: std і розподільник пам'яті цілі
+STD = """\
 == Стандартна бібліотека Rust (core, alloc, std) ==
 Ліцензія: MIT OR Apache-2.0 (обрано MIT) — https://github.com/rust-lang/rust
 Copyright (c) The Rust Project Contributors
-
+"""
+ALLOCATOR = {
+    "wasm32-wasip1": """\
 == wasi-libc (частина цілі wasm32-wasip1: malloc і системні виклики WASI) ==
 Ліцензія: Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT (обрано MIT) — https://github.com/WebAssembly/wasi-libc
 malloc — dlmalloc (Doug Lea), суспільне надбання (CC0).
 Copyright (c) wasi-libc contributors
-
+""",
+    "wasm32-unknown-unknown": """\
+== dlmalloc (розподільник пам'яті std для цілі wasm32-unknown-unknown) ==
+Ліцензія: MIT OR Apache-2.0 (обрано MIT) — https://github.com/alexcrichton/dlmalloc-rs
+Порт на Rust розподільника dlmalloc Дуга Лі (Doug Lea; суспільне надбання, CC0).
+Copyright (c) 2014 Alex Crichton
+""",
+}
+MIT = """\
 Обидва — на умовах ліцензії MIT:
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this
@@ -53,10 +66,15 @@ DEALINGS IN THE SOFTWARE.
 """
 
 
-def metadata() -> dict:
+def target(crate: Path) -> str:
+    """Ціль збірки — перша з rust-toolchain.toml крейта (build.sh збирає саме під неї)."""
+    return tomllib.loads((crate / "rust-toolchain.toml").read_text())["toolchain"]["targets"][0]
+
+
+def metadata(crate: Path, tgt: str) -> dict:
     out = subprocess.run(
-        ["cargo", "metadata", "--format-version", "1", "--filter-platform", TARGET, "--locked"],
-        cwd=HERE, check=True, capture_output=True, text=True,
+        ["cargo", "metadata", "--format-version", "1", "--filter-platform", tgt, "--locked"],
+        cwd=crate, check=True, capture_output=True, text=True,
     ).stdout
     return json.loads(out)
 
@@ -92,14 +110,22 @@ def license_texts(pkg: dict) -> list[tuple[str, str]]:
     if " OR " in expr and " AND " not in expr and "MIT" in expr.split(" OR "):
         mit = [f for f in files if "mit" in f.name.lower()]
         files = mit or files
-    return [(f.name, f.read_text(encoding="utf-8", errors="replace").strip()) for f in files]
+    texts = [(f.name, f.read_text(encoding="utf-8", errors="replace").strip()) for f in files]
+    fallback = HERE / "licenses" / f"{pkg['name']}.txt"
+    if not texts and fallback.exists():
+        # Перший рядок файлу — пояснення (#), звідки текст; у licenses.txt він не потрапляє
+        lines = fallback.read_text(encoding="utf-8").splitlines()
+        texts = [(f"wasm/licenses/{fallback.name}", "\n".join(l for l in lines if not l.startswith("# ")).strip())]
+    return texts
 
 
-def render(pkgs: list[dict]) -> str:
+def render(pkgs: list[dict], module: str, tgt: str) -> str:
     parts = [
-        "Ліцензії коду Rust у tetra3.wasm (генерує wasm/tetra3-web/licenses.py — не правити вручну).",
+        f"Ліцензії коду Rust у {module} (генерує wasm/licenses.py — не правити вручну).",
         "",
-        TOOLCHAIN,
+        STD,
+        ALLOCATOR[tgt],
+        MIT,
     ]
     for p in pkgs:
         authors = ", ".join(p.get("authors") or []) or "—"
@@ -110,7 +136,7 @@ def render(pkgs: list[dict]) -> str:
                   f"Автори: {authors}", ""]
         texts = license_texts(p)
         if not texts:
-            sys.exit(f"{p['name']} {p['version']}: у пакеті немає файлу ліцензії — додайте текст вручну")
+            sys.exit(f"{p['name']} {p['version']}: у пакеті немає файлу ліцензії — додайте його текст у wasm/licenses/{p['name']}.txt")
         for name, text in texts:
             parts += [f"--- {name} ---", text, ""]
     return "\n".join(parts).rstrip() + "\n"
@@ -118,10 +144,13 @@ def render(pkgs: list[dict]) -> str:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--out", type=Path, default=HERE / "../../frontend/src/engine/tetra3.licenses.txt")
+    ap.add_argument("--out", type=Path, required=True, help="<модуль>.licenses.txt поруч із <модуль>.wasm")
     args = ap.parse_args()
-    pkgs = shipped(metadata())
-    args.out.write_text(render(pkgs), encoding="utf-8")
+    crate = Path.cwd()
+    tgt = target(crate)
+    module = args.out.name.removesuffix(".licenses.txt") + ".wasm"
+    pkgs = shipped(metadata(crate, tgt))
+    args.out.write_text(render(pkgs, module, tgt), encoding="utf-8")
     print(f"{args.out.name}: {len(pkgs)} крейтів: " + ", ".join(p["name"] for p in pkgs))
 
 

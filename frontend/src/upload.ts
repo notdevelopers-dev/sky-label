@@ -12,7 +12,7 @@ import { $, h, num } from "./util";
 const TOUCH = matchMedia("(hover: none) and (pointer: coarse)").matches;
 const DZ_TITLE = TOUCH ? "Виберіть фото неба" : "Перетягніть фото неба";
 const SUPPORTED = (TOUCH ? "з галереї чи файлів · " : "або натисніть, щоб вибрати · ") +
-  (STATIC ? "JPG, PNG, WebP; HEIC — у Safari" : "JPG, PNG, HEIC, RAW/DNG");
+  (STATIC ? "JPG, PNG, WebP, DNG; HEIC — у Safari" : "JPG, PNG, HEIC, RAW/DNG");
 
 let onUploaded: (job: Job) => void = () => {};
 let health: () => Health | null = () => null;
@@ -221,10 +221,15 @@ function keepToggle(): HTMLElement {
     box, "Зберігати оригінали фото в браузері");
 }
 
+/** Розширення, які відкриває статична версія (лінійні DNG — dng.ts; інші RAW — лише сервер). */
+export const STATIC_ACCEPT = ".jpg,.jpeg,.png,.webp,.heic,.heif,.avif,.bmp,.dng";
+
 /** Статична версія: що файл не покидає пристрій, які формати й межі. */
 function staticNotes() {
   $("#dz-sub").textContent = SUPPORTED;
-  $<HTMLInputElement>("#file").accept = ".jpg,.jpeg,.png,.webp,.heic,.heif,.avif,.bmp";
+  // Обидва поля вибору (форма й «+» на смужці): лише те, що браузерна версія читає, — щоб вибір файлу
+  // на телефоні показував DNG, але не CR2/NEF/TIFF, які тут однаково не відкриються
+  for (const id of ["#file", "#rail-file"]) $<HTMLInputElement>(id).accept = STATIC_ACCEPT;
   $("#up-error").before(
     h("p.hint.local-hint", {}, "🔒 Фото не покидає пристрій: обробка — у вашому браузері."),
     keepToggle());

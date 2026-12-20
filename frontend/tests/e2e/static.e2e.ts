@@ -13,6 +13,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from "playwrig
 
 const DIST = fileURLToPath(new URL("../../dist-static/", import.meta.url));
 const PHOTO = fileURLToPath(new URL(".photo/sky.jpg", import.meta.url));
+const DNG = fileURLToPath(new URL(".photo/sky.dng", import.meta.url));
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm",
   ".json": "application/json", ".svg": "image/svg+xml", ".gz": "application/octet-stream", ".txt": "text/plain; charset=utf-8",
@@ -23,7 +24,7 @@ let server: Server, url: string, browser: Browser;
 before(async () => {
   assert.ok(existsSync(join(DIST, "index.html")), "немає dist-static: спершу npm run build:static");
   assert.ok(existsSync(join(DIST, "data/manifest.json")), "у dist-static немає даних: scripts/prepare_web_data.py перед збіркою");
-  assert.ok(existsSync(PHOTO), "немає тестового фото: tests/e2e/make_photo.py");
+  assert.ok(existsSync(PHOTO) && existsSync(DNG), "немає тестового фото: tests/e2e/make_photo.py");
   // Простий статичний хостинг, як GitHub Pages: без стискання, без особливих заголовків
   server = createServer((req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname));
@@ -194,6 +195,50 @@ test("«Зберігати оригінали»: вибір запам'ятов�
   await p.waitForSelector("#health .pill");
   assert.equal(await p.isChecked("#help .keep-original input"), true);
   assert.equal(await p.isChecked("#upload .keep-original input"), true);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test("лінійний DNG (як Samsung Expert RAW): JPEG XL у браузері, показ — копією, оригінал можна завантажити", async () => {
+  const { ctx, problems, page } = await context(keepOriginals);
+  const p = await page();
+  // Вибір файлу (на телефоні — галерея) має показувати DNG; setInputFiles нижче accept не перевіряє
+  for (const id of ["#file", "#rail-file"]) {
+    const accept = (await p.$eval(id, (i) => (i as HTMLInputElement).accept)).split(",");
+    assert.ok(accept.includes(".dng") && !accept.includes(".cr2"), `${id} accept: ${accept}`);
+  }
+  const wasm: string[] = [];
+  p.on("request", (r) => { if (r.url().endsWith(".wasm")) wasm.push(r.url().split("/").pop()!); });
+  await p.setInputFiles("#rail-file", { name: "sky.dng", mimeType: "image/x-adobe-dng", buffer: readFileSync(DNG) });
+  await p.waitForSelector(".result", { timeout: 120_000 });
+  // Декодер JPEG XL вантажиться лише тепер, для DNG, і з хешованою назвою (кеш назавжди)
+  assert.ok(wasm.some((n) => /^jxl-[\w-]+\.wasm$/.test(n)), `запити .wasm: ${wasm}`);
+  for (const tab of await p.$$("[role=tab]")) await tab.click();
+  const [dl] = await Promise.all([p.waitForEvent("download"), p.click('button:has-text("Результат (JSON)")')]);
+  const result = JSON.parse(readFileSync((await dl.path())!, "utf8"));
+  assert.deepEqual(result.image, { width: 3000, height: 4000, kind: "raw-linear" }); // Orientation = 6 застосовано
+  assert.equal(result.solved, true);
+  assert.ok(result.solution.matched_stars >= 300, `зіставлено ${result.solution.matched_stars} зір`);
+  assert.equal(result.observation.location.source, "exif");
+  assert.equal(result.observation.camera.make, "TestCam");
+  // DNG браузер не показує: навіть зі збереженим оригіналом на екрані — JPEG-копія, а оригінал — для завантаження
+  assert.deepEqual([await count(p, "files"), await count(p, "previews")], [1, 1]);
+  const shown = await p.$eval("img.photo", (i) => [(i as HTMLImageElement).naturalWidth, (i as HTMLImageElement).naturalHeight]);
+  assert.deepEqual(shown, [1536, 2048]);
+  const thumb = await p.$eval(".rail-job.done img", (i) => (i as HTMLImageElement).naturalHeight);
+  assert.equal(thumb, 320);
+  const [orig] = await Promise.all([p.waitForEvent("download"), p.click('a.btn:has-text("Оригінал")')]);
+  assert.equal(readFileSync((await orig.path())!).length, readFileSync(DNG).length);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test("DNG з мозаїкою Баєра й інші RAW — зрозуміла помилка", async () => {
+  const { ctx, problems, page } = await context();
+  const p = await page();
+  await p.setInputFiles("#rail-file", { name: "pixel.dng", mimeType: "image/x-adobe-dng",
+    buffer: readFileSync(new URL("../fixtures/dng/cfa.dng", import.meta.url)) });
+  await p.waitForFunction(() => /мозаїкою Баєра/.test(document.body.textContent ?? ""), null, { timeout: 60_000 });
   assert.deepEqual(problems, []);
   await ctx.close();
 });
