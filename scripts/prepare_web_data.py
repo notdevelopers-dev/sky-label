@@ -9,7 +9,7 @@
   проти 82/60 МБ). Перевірено check_accuracy.py: усі 16 випадків у межах порогів.
   Поле вже за 10° (сильний зум) з нею не розв'язується;
 - SOURCES.txt і LICENSE-d3-celestial.txt — звідки дані й ліцензії;
-- manifest.json — версія tetra3rs, якою зібрано tetra3.db, і хеш та розмір кожного файлу. Сторінка бере дані за адресами з хешем
+- manifest.json — версія tetra3rs, якою зібрано tetra3.db, кількість зір каталогу, поле зору бази tetra3, хеш і розмір кожного файлу. Сторінка бере дані за адресами з хешем
   (`tetra3.db.gz?v=<хеш>`) і тримає їх у Cache Storage браузера, доки хеш не зміниться.
 
 stars.bin і tetra3.db лежать стиснутими (.gz) і розпаковуються в браузері: так перше
@@ -115,13 +115,13 @@ def main() -> None:
         "tetra3.db — згенеровано tetra3rs з каталогу Gaia DR3 (пакет gaia-catalog)\n",
         encoding="utf-8",
     )
-    write_manifest(args.out, version)
+    write_manifest(args.out, version, n)
 
 
 GZIPPED = ("stars.bin", "tetra3.db")
 
 
-def write_manifest(out: Path, tetra3: str) -> None:
+def write_manifest(out: Path, tetra3: str, n_stars: int) -> None:
     files = {}
     for name in ("stars.bin", "names.json", "constellations.json", "tetra3.db"):
         data = (out / name).read_bytes()
@@ -133,7 +133,9 @@ def write_manifest(out: Path, tetra3: str) -> None:
             data, entry["gz"], entry["gz_bytes"] = packed, True, len(packed)
         entry["sha256"] = hashlib.sha256(data).hexdigest()[:16]
         files[name] = entry
-    (out / "manifest.json").write_text(json.dumps({"tetra3": tetra3, "files": files}, indent=1), encoding="utf-8")
+    # catalog_stars показує заголовок сторінки без запуску рушія; tetra3_fov_deg обмежує перебір поля зору
+    manifest = {"tetra3": tetra3, "catalog_stars": n_stars, "tetra3_fov_deg": [T3_MIN_FOV, T3_MAX_FOV], "files": files}
+    (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     sent = sum(f.get("gz_bytes", f["bytes"]) for f in files.values())
     print(f"manifest.json: {sum(f['bytes'] for f in files.values()) / 1e6:.1f} МБ даних, мережею — {sent / 1e6:.1f} МБ")
 

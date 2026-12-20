@@ -49,8 +49,8 @@ async function loadHealth() {
     return;
   }
   el.replaceChildren(
-    h(`span.pill.${health.status === "ok" ? "good" : "bad"}`, { title: `версія ${health.version}` }, h("i"),
-      health.status === "ok" ? `${num(health.catalog_stars, 0)} зір у каталозі` : "немає каталогу"),
+    h(`span.pill.${health.status === "ok" ? "good" : "bad"}`, { title: health.message ?? `версія ${health.version}` }, h("i"),
+      health.status === "ok" ? `${num(health.catalog_stars, 0)} зір у каталозі` : health.message ?? "немає каталогу"),
     ...Object.entries(health.solvers).map(([name, ok]) =>
       h(`span.pill.${ok ? "good" : "off"}`, { title: ok ? "розв'язувач доступний" : "розв'язувач недоступний" }, h("i"), name)),
     ...(health.queue_length ? [h("span.pill.warn", {}, h("i"), `у черзі: ${health.queue_length}`)] : []),
@@ -141,7 +141,7 @@ function showResult(job: Job, result: NonNullable<Job["result"]>, keep: { view: 
 function renderPending(job: Job) {
   const existing = main.querySelector<HTMLElement>(".pending");
   if (existing && existing.dataset.id === job.id) updatePending(existing, job);
-  else show(pendingScreen(job));
+  else show(pendingScreen(job, () => void removeJob(job.id)));
 }
 
 // ---------------------------------------------------------------- клавіші

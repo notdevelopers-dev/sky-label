@@ -101,24 +101,29 @@ const DATA_CACHE = "skylabel-data";
 export class DataFiles {
   private constructor(private base: string, private versions: Record<string, string>, private gz: Set<string>,
     /** Версія tetra3rs, якою зібрано tetra3.db (з manifest.json). */
-    readonly tetra3Version?: string) {}
+    readonly tetra3Version?: string,
+    /** Поле зору (°), для якого зібрано базу tetra3: ширше чи вужче вона не розв'язує. */
+    readonly tetra3Fov?: [number, number]) {}
 
   static async open(base: string): Promise<DataFiles> {
     let versions: Record<string, string> = {};
     const gz = new Set<string>();
-    let tetra3: string | undefined;
+    let tetra3: string | undefined, fov: [number, number] | undefined;
     try {
       const r = await fetch(base + "manifest.json", { cache: "no-cache" });
       if (r.ok) {
-        const m = (await r.json()) as { tetra3?: string; files: Record<string, { sha256: string; gz?: boolean }> };
+        const m = (await r.json()) as {
+          tetra3?: string; tetra3_fov_deg?: [number, number]; files: Record<string, { sha256: string; gz?: boolean }>;
+        };
         tetra3 = m.tetra3;
+        fov = m.tetra3_fov_deg;
         versions = Object.fromEntries(Object.entries(m.files).map(([k, v]) => [k, v.sha256]));
         for (const [k, v] of Object.entries(m.files)) if (v.gz) gz.add(k);
       }
     } catch {
       // без маніфесту — звичайні адреси й звичайне кешування
     }
-    return new DataFiles(base, versions, gz, tetra3);
+    return new DataFiles(base, versions, gz, tetra3, fov);
   }
 
   url(name: string): string {

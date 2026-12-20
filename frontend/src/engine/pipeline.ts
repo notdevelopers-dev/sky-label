@@ -20,6 +20,8 @@ export interface Engine {
   catalog: StarCatalog;
   lines: ConstellationLines | null;
   tetra3: Tetra3;
+  /** Поле зору бази tetra3 (manifest.json); без нього перебираються всі поля. */
+  fovRange?: [number, number];
 }
 
 type Observation = Result["observation"];
@@ -131,10 +133,13 @@ function solve(engine: Engine, dets: Detection[], W: number, H: number, fovHint:
     return null;
   }
   start();
-  const init = solveTetra3(engine.tetra3, dets, W, H, fovHint);
+  const init = solveTetra3(engine.tetra3, dets, W, H, fovHint, engine.fovRange);
   lap("solve_s");
   if (!init) {
     result.warnings.push("Не вдалося визначити, куди дивилася камера.");
+    const lo = engine.fovRange?.[0];
+    if (lo && fovHint && fovHint < lo * 0.8)
+      result.warnings.push(`Поле зору кадру ~${fovHint.toFixed(1)}° вужче за ${lo}°: статична версія такі кадри (сильний зум) не розв'язує, сервер — так.`);
     return null;
   }
   const sol = refine(init, dets, engine.catalog, epoch, W, H);

@@ -54,6 +54,7 @@ button.link:hover { color: var(--text); }
 .btn:hover:not(:disabled) { background: rgba(125, 211, 252, 0.12); border-color: var(--accent); }
 .btn:active:not(:disabled) { transform: translateY(1px); }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn[hidden] { display: none; }
 .btn.primary {
   background: linear-gradient(135deg, #38bdf8, #818cf8 60%, #c084fc);
   border-color: transparent; color: #0b1020; font-weight: 700;

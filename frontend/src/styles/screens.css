@@ -83,3 +83,4 @@
 .local-note b { color: var(--text); }
 .local-icon { font-size: 20px; line-height: 1.2; }
 .local-hint { margin: 0; }
+.pending-cancel { margin-top: 22px; }

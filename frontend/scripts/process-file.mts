@@ -31,6 +31,6 @@ for (let i = 0; i < n; i++) {
   rgba[4 * i + 3] = 255;
 }
 const fields = Object.fromEntries(Object.entries(job.params ?? {}).map(([k, v]) => [k, String(v)]));
-const result = processImage({ catalog, lines, tetra3 }, { gray: null, rgba, width: job.W, height: job.H, kind: "raster", meta },
+const result = processImage({ catalog, lines, tetra3, fovRange: files.tetra3Fov }, { gray: null, rgba, width: job.W, height: job.H, kind: "raster", meta },
   parseParams(fields));
 writeFileSync(process.argv[3], JSON.stringify(result));

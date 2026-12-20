@@ -42,8 +42,9 @@ after(async () => {
 });
 
 /** Контекст браузера, що збирає помилки сторінки, консолі й порушення CSP: тести вимагають, щоб їх не було. */
-async function context(): Promise<{ ctx: BrowserContext; problems: string[]; page: () => Promise<Page> }> {
+async function context(init?: () => void): Promise<{ ctx: BrowserContext; problems: string[]; page: () => Promise<Page> }> {
   const ctx = await browser.newContext({ acceptDownloads: true });
+  if (init) await ctx.addInitScript(init);
   await ctx.addInitScript(() =>
     document.addEventListener("securitypolicyviolation", (e) => console.error(`CSP: ${e.violatedDirective} ${e.blockedURI}`)));
   const problems: string[] = [];
@@ -58,15 +59,28 @@ async function context(): Promise<{ ctx: BrowserContext; problems: string[]; pag
   return { ctx, problems, page };
 }
 
-type JobRow = { filename: string; status: string; started?: string; error?: string };
+type JobRow = { id: string; filename: string; status: string; started?: string; error?: string; attempts?: number };
 const jobs = (p: Page) => p.evaluate(() => new Promise<JobRow[]>((res, rej) => {
   const r = indexedDB.open("skylabel");
   r.onerror = () => rej(r.error);
   r.onsuccess = () => {
     const q = r.result.transaction("jobs").objectStore("jobs").getAll();
-    q.onsuccess = () => res(q.result.map((j: JobRow) => ({ filename: j.filename, status: j.status, started: j.started, error: j.error })));
+    q.onsuccess = () => res(q.result.map((j: JobRow) =>
+      ({ id: j.id, filename: j.filename, status: j.status, started: j.started, error: j.error, attempts: j.attempts })));
   };
 }));
+
+/** Дочекатися, поки статуси задач (за назвою файлу) стануть такими. */
+async function waitStatuses(p: Page, want: Record<string, string>, timeoutMs = 120_000) {
+  const t0 = Date.now();
+  for (;;) {
+    const got = Object.fromEntries((await jobs(p)).map((j) => [j.filename, j.status]));
+    if (JSON.stringify(got, Object.keys(want).sort()) === JSON.stringify(want, Object.keys(want).sort()) &&
+      Object.keys(got).length === Object.keys(want).length) return got;
+    if (Date.now() - t0 > timeoutMs) assert.deepEqual(got, want);
+    await p.waitForTimeout(200);
+  }
+}
 
 async function upload(p: Page, name: string) {
   await p.setInputFiles("#rail-file", { name, mimeType: "image/jpeg", buffer: readFileSync(PHOTO) });
@@ -137,5 +151,121 @@ test("без JavaScript через 15 с видно пояснення", async (
   await p.goto(url);
   assert.equal(await p.isVisible("#boot-fail"), false);
   await p.waitForSelector("#boot-fail", { state: "visible", timeout: 20_000 });
+  await ctx.close();
+});
+
+/** Змінити задачу прямо в IndexedDB (імітація стану, який лишила вкладка, що впала). */
+const patchJob = (p: Page, id: string, patch: Record<string, unknown>) => p.evaluate(([id, patch]) => new Promise<void>((res, rej) => {
+  const r = indexedDB.open("skylabel");
+  r.onsuccess = () => {
+    const t = r.result.transaction("jobs", "readwrite");
+    const s = t.objectStore("jobs");
+    const g = s.get(id as string);
+    g.onsuccess = () => s.put({ ...g.result, ...(patch as object) });
+    t.oncomplete = () => res();
+    t.onerror = () => rej(t.error);
+  };
+}), [id, patch] as const);
+
+test("кадр, на якому сторінка двічі впала, не береться втретє, а позначається помилкою", async () => {
+  const { ctx, page } = await context();
+  const a = await page();
+  await upload(a, "crash.jpg");
+  await a.waitForSelector(".result", { timeout: 120_000 });
+  const [job] = await jobs(a);
+  assert.equal(job.attempts, 1);
+  // Вкладка «впала» вдруге посеред обробки: лишилося running, спроб — 2
+  await patchJob(a, job.id, { status: "running", attempts: 2, result: undefined });
+  await a.close();
+  const b = await page();
+  await b.waitForFunction(() => document.querySelector(".rail-job.failed"), null, { timeout: 15_000 });
+  const [after] = await jobs(b);
+  assert.equal(after.status, "failed");
+  assert.match(after.error ?? "", /двічі обірвано/);
+  // Одна спроба — звичайна передача черги: кадр повертається в чергу й дообробляється
+  await patchJob(b, job.id, { status: "running", attempts: 1, error: null });
+  await b.reload();
+  await b.waitForSelector("#health .pill");
+  await b.waitForFunction(() => document.querySelector(".rail-job.done"), null, { timeout: 120_000 });
+  await ctx.close();
+});
+
+test("без navigator.locks (http не з localhost) черга одна: лідер — за орендою в localStorage", async () => {
+  const { ctx, problems, page } = await context(() => {
+    Object.defineProperty(navigator, "locks", { value: undefined });
+  });
+  const a = await page();
+  await upload(a, "a1.jpg");
+  await a.waitForSelector(".pending");
+  const b = await page();
+  await a.waitForSelector(".result", { timeout: 120_000 });
+  const started = (await jobs(a))[0].started;
+  // Кадр із вкладки B обробляє лідер A, а A1 ніхто не перезапускав
+  await upload(b, "b1.jpg");
+  await b.waitForSelector(".result", { timeout: 120_000 });
+  const all = await jobs(b);
+  assert.equal(all.find((j) => j.filename === "a1.jpg")?.started, started);
+  assert.ok(all.every((j) => j.attempts === 1), JSON.stringify(all));
+  // Лідер закрився (pagehide звільняє оренду) — B підхоплює чергу
+  await upload(b, "b2.jpg");
+  await b.waitForSelector(".pending");
+  await a.close();
+  await b.waitForSelector(".result", { timeout: 120_000 });
+  assert.deepEqual((await jobs(b)).map((j) => j.status), ["done", "done", "done"]);
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test("кадр можна скасувати посеред обробки; черга йде далі", async () => {
+  const { ctx, problems, page } = await context();
+  // Повільна мережа: перший кадр довго «обробляється», поки завантажується база tetra3
+  await ctx.route(/tetra3\.db/, async (r) => {
+    await new Promise((res) => setTimeout(res, 4000));
+    await r.continue();
+  });
+  const p = await page();
+  await upload(p, "first.jpg");
+  await waitStatuses(p, { "first.jpg": "running" });
+  await upload(p, "second.jpg");
+  const first = (await jobs(p)).find((j) => j.filename === "first.jpg")!;
+  await p.goto(url + "#/" + first.id);
+  await p.waitForSelector(`.pending[data-id="${first.id}"] .pending-cancel:not([hidden])`);
+  await p.click(".pending-cancel");
+  await waitStatuses(p, { "second.jpg": "done" });
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
+test("обробник не завантажився (сайт оновили) — кадр чекає в черзі, а не провалюється", async () => {
+  const { ctx, page } = await context();
+  await ctx.route(/\/assets\/worker-[^/]+\.js$/, (r) => r.fulfill({ status: 404, body: "" }));
+  const p = await page();
+  await upload(p, "late.jpg");
+  await p.waitForFunction(() => /перезавантажте/.test(document.querySelector("#health")?.textContent ?? ""), null, { timeout: 15_000 });
+  await waitStatuses(p, { "late.jpg": "queued" }, 10_000);
+  // Новий скрипт обробника знову доступний — після перезавантаження кадр обробляється
+  await ctx.unroute(/\/assets\/worker-[^/]+\.js$/);
+  await p.reload();
+  await p.waitForSelector("#health .pill");
+  await p.waitForFunction(() => document.querySelector(".rail-job.done"), null, { timeout: 120_000 });
+  await ctx.close();
+});
+
+test("бракує місця в сховищі — зрозуміле повідомлення, і нічого не лишається напівзбереженим", async () => {
+  const { ctx, page } = await context();
+  const p = await page();
+  const cdp = await ctx.newCDPSession(p);
+  await cdp.send("Storage.overrideQuotaForOrigin", { origin: new URL(url).origin, quotaSize: 512 * 1024 });
+  await upload(p, "big.jpg");
+  await p.waitForFunction(() => /забракло місця/.test(document.body.textContent ?? ""), null, { timeout: 15_000 });
+  assert.deepEqual(await jobs(p), []);
+  const files = await p.evaluate(() => new Promise<number>((res) => {
+    const r = indexedDB.open("skylabel");
+    r.onsuccess = () => {
+      const q = r.result.transaction("files").objectStore("files").count();
+      q.onsuccess = () => res(q.result);
+    };
+  }));
+  assert.equal(files, 0);
   await ctx.close();
 });

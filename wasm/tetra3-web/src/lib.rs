@@ -21,7 +21,7 @@ pub extern "C" fn t3_version() -> i32 {
     a * 10000 + b * 100 + c
 }
 
-/// Виділити `len` байтів у пам'яті модуля (туди JS копіює базу й центри).
+/// Виділити `len` байтів у пам'яті модуля (туди JS копіює базу; t3_load_db забирає їх як Vec<u8>).
 #[no_mangle]
 pub extern "C" fn t3_alloc(len: usize) -> *mut u8 {
     let mut v = Vec::<u8>::with_capacity(len);
@@ -33,6 +33,22 @@ pub extern "C" fn t3_alloc(len: usize) -> *mut u8 {
 #[no_mangle]
 pub unsafe extern "C" fn t3_free(ptr: *mut u8, len: usize) {
     drop(Vec::from_raw_parts(ptr, 0, len));
+}
+
+/// Буфер, вирівняний на 8 байтів, для масивів f32/f64 (t3_alloc дає Vec<u8>, вирівняний лише на 1).
+/// Порожній запит дає 8 байтів: вказівник завжди справжній і вирівняний.
+fn aligned(len: usize) -> std::alloc::Layout {
+    std::alloc::Layout::from_size_align(len.max(8), 8).expect("розмір буфера")
+}
+
+#[no_mangle]
+pub extern "C" fn t3_alloc_aligned(len: usize) -> *mut u8 {
+    unsafe { std::alloc::alloc(aligned(len)) }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn t3_free_aligned(ptr: *mut u8, len: usize) {
+    std::alloc::dealloc(ptr, aligned(len));
 }
 
 /// Завантажити базу з буфера, виділеного t3_alloc (модуль забирає його собі).

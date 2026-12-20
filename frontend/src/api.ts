@@ -12,6 +12,8 @@ export interface Health {
   ephemeris: string;
   default_location: { lat: number; lon: number; elevation_m: number };
   queue_length: number;
+  /** Чому обробка зараз неможлива (статична версія: дані не завантажилися, сторінка застаріла). */
+  message?: string;
 }
 
 export interface Job {

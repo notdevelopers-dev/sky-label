@@ -22,7 +22,7 @@ const gray = new Float32Array(raw.buffer, raw.byteOffset, raw.byteLength / 4);
 
 const t0 = performance.now();
 const dets = detect(gray, job.W, job.H, null);
-const init = solveTetra3(t3, dets, job.W, job.H, job.hint);
+const init = solveTetra3(t3, dets, job.W, job.H, job.hint, files.tetra3Fov);
 const sol = init ? refine(init, dets, catalog, job.epoch, job.W, job.H) : null;
 const seconds = (performance.now() - t0) / 1000;
 let out: Record<string, unknown> = { solved: !!sol, seconds };

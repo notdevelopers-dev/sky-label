@@ -11,6 +11,8 @@ interface Exports {
   t3_version?: () => number;
   t3_alloc(len: number): number;
   t3_free(ptr: number, len: number): void;
+  t3_alloc_aligned(len: number): number;
+  t3_free_aligned(ptr: number, len: number): void;
   t3_load_db(ptr: number, len: number): number;
   t3_solve(cents: number, n: number, w: number, h: number, fovDeg: number, timeoutMs: number): number;
   t3_info(out: number): number;
@@ -92,29 +94,32 @@ export class Tetra3 {
   solve(cents: [number, number, number][], width: number, height: number, fovDeg: number, timeoutMs = 3000) {
     const x = this.x;
     const bytes = cents.length * 12;
-    const ptr = x.t3_alloc(bytes);
-    const out = x.t3_alloc(32);
+    // Вирівняні буфери: Float32Array/Float64Array вимагають кратної адреси, а Rust — вирівняних вказівників
+    const ptr = x.t3_alloc_aligned(bytes);
+    const out = x.t3_alloc_aligned(32);
     try {
       new Float32Array(x.memory.buffer, ptr, cents.length * 3).set(cents.flat());
-      if (x.t3_solve(ptr, cents.length, width, height, fovDeg, timeoutMs) !== 1) return null;
+      const r = x.t3_solve(ptr, cents.length, width, height, fovDeg, timeoutMs);
+      if (r < 0) throw new Error("Базу tetra3 не завантажено");
+      if (r !== 1) return null;
       x.t3_info(out);
       const [matches, rmse, prob, ms] = new Float64Array(x.memory.buffer, out, 4);
       return { matches, rmseArcsec: rmse, probability: prob, ms };
     } finally {
-      x.t3_free(ptr, bytes);
-      x.t3_free(out, 32);
+      x.t3_free_aligned(ptr, bytes);
+      x.t3_free_aligned(out, 32);
     }
   }
 
   /** Піксель від центру кадру → RA, Dec за останнім розв'язком. */
   pixelToWorld(x: number, y: number): [number, number] {
-    const out = this.x.t3_alloc(16);
+    const out = this.x.t3_alloc_aligned(16);
     try {
       this.x.t3_pixel_to_world(x, y, out);
       const [ra, dec] = new Float64Array(this.x.memory.buffer, out, 2);
       return [ra, dec];
     } finally {
-      this.x.t3_free(out, 16);
+      this.x.t3_free_aligned(out, 16);
     }
   }
 }
@@ -130,10 +135,12 @@ export function fovHintDeg(focal35: number | null, width: number, height: number
   return (2 * Math.atan((Math.tan(halfDiag) * width) / Math.hypot(width, height)) * 180) / Math.PI;
 }
 
-function fovCandidates(hint: number | null): number[] {
+/** Поля зору для спроб: підказка з EXIF і її сусіди, далі — перебір. Поза полем бази (range) tetra3 не
+ * розв'язує, тож такі спроби лише гають час. */
+export function fovCandidates(hint: number | null, range?: [number, number]): number[] {
   const out: number[] = hint ? [hint, hint * 0.8, hint * 1.25] : [];
   for (const f of FOV_SWEEP) if (out.every((o) => Math.abs(f / o - 1) > 0.12)) out.push(f);
-  return out;
+  return range ? out.filter((f) => f >= range[0] * 0.9 && f <= range[1] * 1.1) : out;
 }
 
 export interface InitialSolution {
@@ -144,11 +151,11 @@ export interface InitialSolution {
 }
 
 export function solveTetra3(t3: Tetra3, dets: Detection[], width: number, height: number,
-  fovHint: number | null): InitialSolution | null {
+  fovHint: number | null, fovRange?: [number, number]): InitialSolution | null {
   const cents = dets.slice(0, T3_CENTROIDS).map(([x, y, f]) => [x - width / 2, y - height / 2, f] as [number, number, number]);
   const t0 = performance.now();
   const tried: number[] = [];
-  for (const fov of fovCandidates(fovHint)) {
+  for (const fov of fovCandidates(fovHint, fovRange)) {
     tried.push(Math.round(fov * 10) / 10);
     const r = t3.solve(cents, width, height, fov);
     if (!r) continue;

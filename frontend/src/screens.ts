@@ -54,7 +54,10 @@ const pendingStage = (job: Job) => (job.status === "queued" ? "Чекає в ч�
 const pendingElapsed = (job: Job) => duration(job.started ?? job.created);
 
 /** Обробка триває: прев'ю (коли з'явиться) під «радаром». */
-export function pendingScreen(job: Job): HTMLElement {
+/** Скасувати можна кадр у черзі, а в статичній версії — і той, що обробляється (сервер його не перериває). */
+const cancellable = (job: Job) => STATIC || job.status === "queued";
+
+export function pendingScreen(job: Job, onDelete: () => void): HTMLElement {
   const img = h("img", { src: job.status === "running" ? job.links.preview : null, alt: "", class: "missing" });
   img.addEventListener("error", () => img.classList.add("missing"));
   img.addEventListener("load", () => img.classList.remove("missing"));
@@ -66,13 +69,15 @@ export function pendingScreen(job: Job): HTMLElement {
       h("p.muted", {}, "минуло ", h("span.pending-time", {}, pendingElapsed(job))),
       STATIC ? h("p.muted.local-hint", {}, "🔒 Кадр обробляється на цьому пристрої. Якщо закрити вкладку, обробка продовжиться, коли ви її знову відкриєте.") : null,
       h("ol.steps", {},
-        ["Читання файлу й EXIF", "Пошук зір на кадрі", STATIC ? "Plate solving: tetra3 у браузері" : "Plate solving: tetra3rs → astrometry.net", "Уточнення за каталогом HYG", "Планети, Місяць, сітка висоти"].map((t) => h("li", {}, t)))));
+        ["Читання файлу й EXIF", "Пошук зір на кадрі", STATIC ? "Plate solving: tetra3 у браузері" : "Plate solving: tetra3rs → astrometry.net", "Уточнення за каталогом HYG", "Планети, Місяць, сітка висоти"].map((t) => h("li", {}, t))),
+      h("button.btn.pending-cancel", { onclick: onDelete, hidden: !cancellable(job) }, icon("trash"), "Скасувати й видалити")));
 }
 
 /** Оновити вже показаний екран обробки, не перемальовуючи анімацію. */
 export function updatePending(el: HTMLElement, job: Job) {
   $(".pending-stage", el).textContent = pendingStage(job);
   $(".pending-time", el).textContent = pendingElapsed(job);
+  $<HTMLButtonElement>(".pending-cancel", el).hidden = !cancellable(job);
   const img = $<HTMLImageElement>(".pending-img img", el);
   // Прев'ю з'являється лише після читання файлу: поки задача в черзі, його не просимо.
   // У статичній версії прев'ю — це сам файл (blob:), він є одразу.

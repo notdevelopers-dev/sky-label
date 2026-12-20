@@ -17,6 +17,8 @@ export type Reply =
 
 let engine: Promise<Engine> | null = null;
 
+const OUT_OF_MEMORY = /allocation failed|out of memory|invalid (typed )?array( buffer)? length|cannot allocate/i;
+
 function init(base: string): Promise<Engine> {
   engine ??= (async () => {
     const files = await DataFiles.open(base + "data/");
@@ -24,7 +26,7 @@ function init(base: string): Promise<Engine> {
       loadCatalog(files),
       Tetra3.load(wasmUrl, () => files.fetch("tetra3.db"), files.tetra3Version),
     ]);
-    return { catalog, lines, tetra3 };
+    return { catalog, lines, tetra3, fovRange: files.tetra3Fov };
   })();
   engine.catch(() => (engine = null)); // наступна спроба — з нуля
   return engine;
@@ -53,10 +55,14 @@ self.onmessage = async (ev: MessageEvent<Request>) => {
   } catch (e) {
     // Пастка WASM (паніка tetra3 — panic = "abort") лишає модуль у невідомому стані, а нестача
     // пам'яті — роздуту купу: такий обробник треба замінити новим, а не обробляти ним далі
-    const fatal = e instanceof WebAssembly.RuntimeError || e instanceof RangeError;
+    // RangeError — не завжди пам'ять (переповнення стеку, невірний зсув масиву — це вади коду): «пам'ять»
+    // лише за відомими текстами V8, SpiderMonkey і JavaScriptCore, решта — звичайна помилка з повним текстом
+    const oom = e instanceof RangeError && OUT_OF_MEMORY.test(e.message);
+    const fatal = e instanceof WebAssembly.RuntimeError || oom;
     let error = (e as Error).message ?? String(e);
     if (e instanceof WebAssembly.RuntimeError) error = `Збій розв'язувача tetra3 (${error}). Обробник перезапущено, спробуйте ще раз.`;
-    else if (e instanceof RangeError) error = `Забракло пам'яті (${error}). Спробуйте менший кадр.`;
+    else if (oom) error = `Забракло пам'яті (${error}). Спробуйте менший кадр.`;
+    else console.error(e); // стек — у консоль: це, найімовірніше, вада
     (self as unknown as Worker).postMessage({ seq: msg.seq, ok: false, error, fatal } satisfies Reply);
   }
 };
