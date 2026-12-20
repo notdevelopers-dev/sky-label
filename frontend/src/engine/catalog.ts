@@ -97,9 +97,15 @@ const DATA_CACHE = "skylabel-data";
  * покладатися не можна: 23-мегабайтний файл браузер може не зберегти чи витіснити першим.
  * Сам маніфест (~0,3 КБ) щоразу перевіряється на сервері. Великі файли лежать стиснутими (`.gz`)
  * і розпаковуються тут: не всі хостинги стискають двійкові файли самі.
+ *
+ * Вміст звіряється з хешем із маніфесту (`sha256`, а для `.gz`, який хостинг розпакував сам, —
+ * `raw_sha256`). Пошкоджений запис у Cache Storage видаляється й завантажується знову; якщо й мережа
+ * двічі віддала не те (друга спроба — повз HTTP-кеш), завантаження падає, а не кешує поганий файл.
  */
 export class DataFiles {
   private constructor(private base: string, private versions: Record<string, string>, private gz: Set<string>,
+    /** Допустимі хеші вмісту (перші 16 hex-знаків sha256) для кожного файлу маніфесту. */
+    private sums: Record<string, string[]>,
     /** Версія tetra3rs, якою зібрано tetra3.db (з manifest.json). */
     readonly tetra3Version?: string,
     /** Поле зору (°), для якого зібрано базу tetra3: ширше чи вужче вона не розв'язує. */
@@ -108,22 +114,27 @@ export class DataFiles {
   static async open(base: string): Promise<DataFiles> {
     let versions: Record<string, string> = {};
     const gz = new Set<string>();
+    const sums: Record<string, string[]> = {};
     let tetra3: string | undefined, fov: [number, number] | undefined;
     try {
       const r = await fetch(base + "manifest.json", { cache: "no-cache" });
       if (r.ok) {
         const m = (await r.json()) as {
-          tetra3?: string; tetra3_fov_deg?: [number, number]; files: Record<string, { sha256: string; gz?: boolean }>;
+          tetra3?: string; tetra3_fov_deg?: [number, number];
+          files: Record<string, { sha256: string; raw_sha256?: string; gz?: boolean }>;
         };
         tetra3 = m.tetra3;
         fov = m.tetra3_fov_deg;
         versions = Object.fromEntries(Object.entries(m.files).map(([k, v]) => [k, v.sha256]));
-        for (const [k, v] of Object.entries(m.files)) if (v.gz) gz.add(k);
+        for (const [k, v] of Object.entries(m.files)) {
+          if (v.gz) gz.add(k);
+          sums[k] = [v.sha256, ...(v.raw_sha256 ? [v.raw_sha256] : [])];
+        }
       }
     } catch {
       // без маніфесту — звичайні адреси й звичайне кешування
     }
-    return new DataFiles(base, versions, gz, tetra3, fov);
+    return new DataFiles(base, versions, gz, sums, tetra3, fov);
   }
 
   url(name: string): string {
@@ -145,12 +156,20 @@ export class DataFiles {
     const url = this.url(name);
     const store = this.versions[name] ? await openCache() : null;
     const hit = await store?.match(url).catch(() => undefined);
-    if (hit) return hit;
-    const r = await fetch(url);
-    if (!r.ok) throw new Error(`Не вдалося завантажити ${name}: ${r.status}`);
+    if (hit) {
+      const buf = await hit.arrayBuffer().catch(() => null);
+      if (buf && (await this.intact(name, buf))) return new Response(buf);
+      await store!.delete(url).catch(() => false); // обрізаний чи зіпсований запис — завантажимо знову
+    }
+    let buf = await download(url, name, "default");
+    if (!(await this.intact(name, buf))) {
+      buf = await download(url, name, "reload"); // поганий файл міг лишитися й у HTTP-кеші
+      if (!(await this.intact(name, buf)))
+        throw new Error(`Файл ${name} завантажився пошкодженим (не збігається хеш). Перевірте з'єднання й оновіть сторінку.`);
+    }
     if (store) {
       try {
-        await store.put(url, r.clone());
+        await store.put(url, new Response(buf));
         // Попередні версії цього ж файлу більше не знадобляться
         for (const req of await store.keys())
           if (req.url !== url && new URL(req.url).pathname === new URL(url).pathname) await store.delete(req);
@@ -158,8 +177,23 @@ export class DataFiles {
         // немає місця чи сховище заборонене — просто без кешу
       }
     }
-    return r;
+    return new Response(buf);
   }
+
+  /** Чи збігається вміст із хешем маніфесту. Без маніфесту чи без crypto.subtle (не https) — не перевіряє. */
+  private async intact(name: string, buf: ArrayBuffer): Promise<boolean> {
+    const want = this.sums[name];
+    const subtle = globalThis.crypto?.subtle;
+    if (!want?.length || !subtle) return true;
+    const hex = Array.from(new Uint8Array(await subtle.digest("SHA-256", buf)), (b) => b.toString(16).padStart(2, "0")).join("");
+    return want.some((w) => hex.startsWith(w));
+  }
+}
+
+async function download(url: string, name: string, cache: RequestCache): Promise<ArrayBuffer> {
+  const r = await fetch(url, { cache });
+  if (!r.ok) throw new Error(`Не вдалося завантажити ${name}: ${r.status}`);
+  return r.arrayBuffer();
 }
 
 /** Cache Storage, якщо він є (лише на https чи localhost). */

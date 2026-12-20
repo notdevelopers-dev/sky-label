@@ -138,6 +138,34 @@ test("фото обробляється в браузері: результат,
   await ctx.close();
 });
 
+test("зіпсований файл даних у Cache Storage помічається за хешем і завантажується знову", async () => {
+  const { ctx, problems, page } = await context();
+  const p = await page();
+  await upload(p, "a.jpg");
+  await waitStatuses(p, { "a.jpg": "done" });
+  // Обрізаємо закешований stars.bin.gz (так буває, коли запис перервано чи сховище пошкоджено)
+  const key = await p.evaluate(async () => {
+    const c = await caches.open("skylabel-data");
+    const req = (await c.keys()).find((r) => r.url.includes("stars.bin.gz"))!;
+    const buf = await (await c.match(req))!.arrayBuffer();
+    await c.put(req, new Response(buf.slice(0, buf.byteLength >> 1)));
+    return req.url;
+  });
+  await p.reload();
+  await p.waitForSelector("#health .pill", { timeout: 60_000 });
+  const fetched: string[] = [];
+  p.on("request", (r) => { if (r.url().includes("/data/")) fetched.push(new URL(r.url()).pathname.replace(/.*\/data\//, "")); });
+  await upload(p, "b.jpg");
+  await waitStatuses(p, { "a.jpg": "done", "b.jpg": "done" });
+  assert.ok(fetched.includes("stars.bin.gz"), `завантажено знову: ${fetched}`);
+  assert.ok(!fetched.includes("tetra3.db.gz"), "цілі файли беруться з кешу");
+  const size = await p.evaluate(async (k) => (await (await (await caches.open("skylabel-data")).match(k))!.arrayBuffer()).byteLength, key);
+  const manifest = JSON.parse(readFileSync(join(DIST, "data/manifest.json"), "utf8"));
+  assert.equal(size, manifest.files["stars.bin"].gz_bytes, "у кеші знову цілий файл");
+  assert.deepEqual(problems, []);
+  await ctx.close();
+});
+
 test("дані й ліцензії: розділ у довідці зі стартового екрана, повні тексти в licenses.txt", async () => {
   const { ctx, problems, page } = await context();
   const p = await page();

@@ -11,6 +11,7 @@
 - SOURCES.txt і LICENSE-d3-celestial.txt — звідки дані й ліцензії;
 - manifest.json — версія tetra3rs, якою зібрано tetra3.db, кількість зір каталогу, поле зору бази tetra3, хеш і розмір кожного файлу. Сторінка бере дані за адресами з хешем
   (`tetra3.db.gz?v=<хеш>`) і тримає їх у Cache Storage браузера, доки хеш не зміниться.
+  Вміст звіряється з хешем (для .gz — ще й з raw_sha256 розпакованого, якщо хостинг розпакував сам).
 
 stars.bin і tetra3.db лежать стиснутими (.gz) і розпаковуються в браузері: так перше
 відкриття займає ~17 МБ навіть на хостингу, який сам не стискає двійкові файли (інакше ~24 МБ).
@@ -134,6 +135,8 @@ def write_manifest(out: Path, tetra3: str, n_stars: int) -> None:
         data = (out / name).read_bytes()
         entry = {"bytes": len(data)}
         if name in GZIPPED:
+            # Хостинг може віддати .gz із Content-Encoding: gzip, і браузер отримає вже розпаковані байти
+            entry["raw_sha256"] = hashlib.sha256(data).hexdigest()[:16]
             packed = gzip.compress(data, compresslevel=9, mtime=0)
             (out / (name + ".gz")).write_bytes(packed)
             (out / name).unlink()
