@@ -11,10 +11,10 @@ import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 
 // Content-Security-Policy статичної версії: сторінка не ходить нікуди, крім свого сайту, тож
-// політика сувора. Це й технічна гарантія обіцянки «фото нікуди не надсилається» для головного
-// потоку. Worker отримує CSP лише із заголовків HTTP (meta на нього не діє): на хостингу, що
-// дозволяє заголовки, варто віддавати ту саму політику заголовком. Лише для збірки:
-// режим розробки Vite потребує вбудованих скриптів і WebSocket.
+// політика сувора. Це й технічна гарантія обіцянки «фото нікуди не надсилається». Вона йде двічі:
+// <meta> в index.html (діє на будь-якому хостингу, але лише на сторінку) і заголовок HTTP з
+// файлу _headers (Cloudflare Workers Static Assets; діє й на worker, на який meta не поширюється).
+// Лише для збірки: режим розробки Vite потребує вбудованих скриптів і WebSocket.
 const CSP = [
   "default-src 'none'",
   "script-src 'self' 'wasm-unsafe-eval'",
@@ -26,6 +26,21 @@ const CSP = [
   "base-uri 'none'",
   "form-action 'none'",
 ].join("; ");
+
+// _headers для Cloudflare Workers Static Assets (інші хостинги файл просто віддають чи ігнорують).
+// frame-ancestors діє лише в заголовку: у <meta> браузер його ігнорує з попередженням.
+// Файли в assets/ мають хеш у назві, тож їх можна кешувати назавжди; решта (index.html, data/)
+// лишається з типовим для Cloudflare «public, max-age=0, must-revalidate» з ETag.
+const HEADERS = `# Генерує frontend/vite.config.js — не правити вручну.
+/*
+  Content-Security-Policy: ${CSP}; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Cross-Origin-Opener-Policy: same-origin
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+`;
 
 export default defineConfig(({ mode }) => {
   const isStatic = mode === "static";
@@ -50,6 +65,7 @@ export default defineConfig(({ mode }) => {
           // Спільне з серверною збіркою (public) теж потрібне
           generateBundle() {
             this.emitFile({ type: "asset", fileName: "favicon.svg", source: readFileSync("public/favicon.svg") });
+            this.emitFile({ type: "asset", fileName: "_headers", source: HEADERS });
           },
         }, {
           name: "csp",

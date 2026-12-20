@@ -69,7 +69,7 @@ ASTRO_CATALOG_DIR=./catalog python -m sky_label.cli photo.dng --out result.json 
 
 ## Статична версія (без сервера, прототип)
 
-Та сама сторінка, але без бекенду: кадр обробляється в самому браузері (Web Worker), а кадри й результати зберігаються в IndexedDB. Фото нікуди не вивантажується. Оригінал фото зберігається лише до кінця обробки; далі лишаються результат, мініатюра й зменшена копія для показу (до 2048 px). Щоб лишати й оригінали, увімкніть «Зберігати оригінали фото в браузері» (у формі завантаження чи в довідці). Збірка — набір статичних файлів з відносними шляхами, тож її можна викласти на будь-який хостинг (GitHub Pages тощо) чи відкрити з `python -m http.server`.
+Та сама сторінка, але без бекенду: кадр обробляється в самому браузері (Web Worker), а кадри й результати зберігаються в IndexedDB. Фото нікуди не вивантажується. Оригінал фото зберігається лише до кінця обробки; далі лишаються результат, мініатюра й зменшена копія для показу (до 2048 px). Щоб лишати й оригінали, увімкніть «Зберігати оригінали фото в браузері» (у формі завантаження чи в довідці). Збірка — набір статичних файлів з відносними шляхами, тож її можна викласти на будь-який хостинг чи відкрити з `python -m http.server`. Основний хостинг — Cloudflare Workers (див. «Розгортання на Cloudflare Workers» нижче).
 
 ```bash
 python scripts/prepare_data.py --out ./catalog                    # як для сервера
@@ -110,6 +110,20 @@ python scripts/prepare_web_data.py --catalog ./catalog            # дані д�
   - немає запасного розв'язувача astrometry.net;
   - ефемерида — [astronomy-engine](https://github.com/cosinekitty/astronomy) замість de421: планети до 7–16″, Місяць до 18″ від de421; висоти зір без річної аберації (до ~20″);
   - кадри видно лише в тому браузері, де їх обробили.
+
+### Розгортання на Cloudflare Workers
+
+Статична версія роздається з Cloudflare Workers як Static Assets, без скрипта Worker: запити до статики безкоштовні й не рахуються в ліміт запитів. Збирає її GitHub Actions: job `deploy` у `.github/workflows/ci.yml` запускається на кожен push у `main` після всіх перевірок і викладає ту саму теку `dist-static` (з даними), на якій пройшли e2e. Налаштування — у `wrangler.jsonc`.
+
+- Заголовки відповідей задає `dist-static/_headers`, його пише `vite.config.js` з тієї самої політики, що й `<meta>`:
+  - `Content-Security-Policy` (діє й на worker, на який `<meta>` не поширюється) з `frame-ancestors 'none'`, `nosniff`, `no-referrer`, `Cross-Origin-Opener-Policy`;
+  - `assets/*` (імена з хешем) — `immutable` на рік; `index.html` і `data/` — типовий для Cloudflare `max-age=0, must-revalidate` з ETag.
+- Один раз налаштувати:
+  1. Cloudflare: **Account API tokens → Create Token → Custom → «Edit Cloudflare Workers»**, лише для свого акаунта.
+  2. GitHub: **Settings → Environments → `production`**, секрети `CLOUDFLARE_API_TOKEN` і `CLOUDFLARE_ACCOUNT_ID`. Без них job `deploy` лише попереджає й нічого не розгортає.
+  3. Репозиторій у Cloudflare Workers Builds **не підключати**, інакше розгортання йтиме з двох місць.
+- Вручну (потрібен `wrangler login`): зібрати дані й `npm run build:static`, як вище, і з кореня репозиторію `npx wrangler deploy`. Перевірити локально із заголовками Cloudflare — `npx wrangler dev`.
+- Сайт з'являється на `sky-label.<субдомен>.workers.dev`; власний домен підключається в Cloudflare окремо.
 
 ## Налаштування (змінні середовища)
 

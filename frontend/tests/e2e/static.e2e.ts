@@ -24,17 +24,43 @@ before(async () => {
   assert.ok(existsSync(join(DIST, "index.html")), "немає dist-static: спершу npm run build:static");
   assert.ok(existsSync(join(DIST, "data/manifest.json")), "у dist-static немає даних: scripts/prepare_web_data.py перед збіркою");
   assert.ok(existsSync(PHOTO), "немає тестового фото: tests/e2e/make_photo.py");
-  // Простий статичний хостинг, як GitHub Pages: без стискання, без особливих заголовків
+  // Простий статичний хостинг без стискання, але із заголовками з _headers, як Cloudflare Workers
+  // Static Assets: так CSP-заголовок діє й на worker, і тести перевіряють, що з ним усе працює
+  const rules = parseHeaders(readFileSync(join(DIST, "_headers"), "utf8"));
   server = createServer((req, res) => {
     const path = normalize(decodeURIComponent(new URL(req.url ?? "/", "http://x").pathname));
     const file = join(DIST, path.endsWith("/") ? path + "index.html" : path);
-    if (!file.startsWith(DIST) || !existsSync(file)) return void res.writeHead(404).end();
-    res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
+    if (!file.startsWith(DIST) || !existsSync(file) || path === "/_headers") return void res.writeHead(404).end();
+    res.writeHead(200, { ...headersFor(rules, path), "content-type": TYPES[extname(file)] ?? "application/octet-stream" })
+      .end(readFileSync(file));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   browser = await chromium.launch();
 });
+
+/** Правила _headers: шлях (точний чи з `*` у кінці) → заголовки. Лише те, що пише vite.config.js. */
+function parseHeaders(text: string): [string, [string, string][]][] {
+  const rules: [string, [string, string][]][] = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim() || line.startsWith("#")) continue;
+    if (!/^\s/.test(line)) rules.push([line.trim(), []]);
+    else {
+      const i = line.indexOf(":");
+      rules.at(-1)![1].push([line.slice(0, i).trim(), line.slice(i + 1).trim()]);
+    }
+  }
+  return rules;
+}
+
+function headersFor(rules: [string, [string, string][]][], path: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [pattern, headers] of rules) {
+    const hit = pattern.endsWith("*") ? path.startsWith(pattern.slice(0, -1)) : path === pattern;
+    if (hit) for (const [k, v] of headers) out[k.toLowerCase()] = v;
+  }
+  return out;
+}
 
 after(async () => {
   await browser?.close();
@@ -98,6 +124,20 @@ async function waitStatuses(p: Page, want: Record<string, string>, timeoutMs = 1
 async function upload(p: Page, name: string) {
   await p.setInputFiles("#rail-file", { name, mimeType: "image/jpeg", buffer: readFileSync(PHOTO) });
 }
+
+test("_headers: CSP заголовком (і для worker), кеш файлів з хешем", async () => {
+  const csp = (r: Response) => r.headers.get("content-security-policy") ?? "";
+  const index = await fetch(url);
+  assert.match(csp(index), /default-src 'none'/);
+  assert.match(csp(index), /frame-ancestors 'none'/);
+  assert.equal(index.headers.get("cache-control"), null, "index.html — з типовим для хостингу кешем");
+  const html = await index.text();
+  const script = html.match(/src="\.\/(assets\/[^"]+\.js)"/)?.[1];
+  assert.ok(script, "скрипт сторінки в assets/");
+  const asset = await fetch(url + script);
+  assert.match(asset.headers.get("cache-control") ?? "", /immutable/);
+  assert.match(csp(asset), /wasm-unsafe-eval/);
+});
 
 test("фото обробляється в браузері: результат, вкладки, JSON, без помилок і порушень CSP", async () => {
   const { ctx, problems, page } = await context();

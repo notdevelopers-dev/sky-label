@@ -228,3 +228,6 @@ preview.jpg
 node_modules/
 dist-static/
 frontend/tests/e2e/.photo/
+
+# Cloudflare wrangler: локальний стан wrangler dev
+.wrangler/

@@ -11,7 +11,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # main не скасовується: інакше новий push міг би обірвати розгортання попереднього
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   python:
@@ -95,6 +96,15 @@ jobs:
           npx playwright install --with-deps chromium
           npm run build:static
           npm run test:e2e
+      # Саме ця збірка (з даними й _headers, уже перевірена e2e) іде на Cloudflare
+      - name: Збірка для розгортання
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-static
+          path: frontend/dist-static
+          if-no-files-found: error
+          retention-days: 7
 
   wasm:
     name: tetra3.wasm відтворюється з коду
@@ -112,3 +122,36 @@ jobs:
       - run: wasm/tetra3-web/build.sh
       - name: Зібраний файл збігається із закоміченим
         run: git diff --exit-code --stat frontend/src/engine/tetra3.wasm
+
+  deploy:
+    name: Розгортання на Cloudflare Workers
+    needs: [python, frontend, accuracy, wasm]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    # Секрети CLOUDFLARE_API_TOKEN і CLOUDFLARE_ACCOUNT_ID — у середовищі production (Settings → Environments)
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-static
+          path: frontend/dist-static
+      - name: Чи налаштовано Cloudflare
+        id: cf
+        env:
+          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Розгортання пропущено: у середовищі production немає секретів CLOUDFLARE_API_TOKEN і CLOUDFLARE_ACCOUNT_ID"
+          fi
+      - name: wrangler deploy
+        if: steps.cf.outputs.ready == 'true'
+        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          wranglerVersion: "4.176.0"
+          command: deploy
