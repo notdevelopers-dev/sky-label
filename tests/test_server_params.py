@@ -1,26 +1,20 @@
+import json
+from pathlib import Path
+
 import pytest
 
 from sky_label.server import BadRequest, _parse_params
 
+# Ті самі випадки проганяє frontend/tests/params.test.ts для двійника з статичної версії
+CASES = json.loads((Path(__file__).parent / "params_cases.json").read_text(encoding="utf-8"))
 
-def test_time_is_converted_to_utc():
-    assert _parse_params({"time": "2025-04-19T21:54:31+03:00"}) == {"time": "2025-04-19T18:54:31+00:00"}
+
+@pytest.mark.parametrize("fields, expected", CASES["ok"])
+def test_valid_fields(fields, expected):
+    assert _parse_params(fields) == expected
 
 
-@pytest.mark.parametrize("fields, message", [
-    ({"time": "2025-04-19T21:54:31"}, "часовий пояс"),
-    ({"time": "вчора"}, "ISO 8601"),
-    ({"lat": "50"}, "разом"),
-    ({"lat": "91", "lon": "0"}, "межах"),
-    ({"lat": "x", "lon": "0"}, "число"),
-    ({"fov_deg": "0"}, "1…180"),
-    ({"fallback_lon": "30"}, "разом"),
-])
+@pytest.mark.parametrize("fields, message", CASES["error"])
 def test_invalid_fields(fields, message):
     with pytest.raises(BadRequest, match=message):
         _parse_params(fields)
-
-
-def test_fallback_place():
-    assert _parse_params({"fallback_lat": "48.9", "fallback_lon": "24.7", "fallback_elevation_m": "250"}) == {
-        "fallback_lat": 48.9, "fallback_lon": 24.7, "fallback_elevation_m": 250.0}

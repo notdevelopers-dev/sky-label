@@ -4,7 +4,7 @@
 import type { Result } from "../api";
 import { J2000_YEAR, type ConstellationLines, type StarCatalog } from "./catalog";
 import { detect, type Detection } from "./detect";
-import { DEFAULT_LOCATION, isoUtc, type Params } from "./common";
+import { DEFAULT_LOCATION, inEphemeris, isoUtc, type Params } from "./common";
 import { loadImage, type ImageMeta, type LoadedImage } from "./ingest";
 import { PointGrid } from "./linalg";
 import { starsInFrame } from "./projection";
@@ -42,6 +42,10 @@ export function observationWarnings(obs: Observation): string[] {
     out.push(obs.camera.local_time_without_offset
       ? "У EXIF є місцевий час без часового поясу; вкажіть час з поясом, щоб порахувати планети й висоту над горизонтом."
       : "Час зйомки невідомий: планети й висота над горизонтом не рахуються.");
+  } else if (!inEphemeris(new Date(obs.time_utc).getTime())) {
+    out.push(`Час зйомки ${obs.time_utc.slice(0, 10)} поза межами ефемериди (1900-01-01…2053-09-30): ` +
+      "планети й висота над горизонтом не рахуються. Перевірте годинник камери або вкажіть час.");
+    return out;
   }
   const loc = obs.location;
   if (loc.source === "default" && obs.time_utc !== null)
@@ -191,8 +195,9 @@ function applyObservation(result: Result, wcs: SipWcs, dets: Detection[]) {
   result.horizontal = null;
   delete result.timings.sky_s;
   if (obs.time_utc === null) return;
-  const t0 = performance.now();
   const when = new Date(obs.time_utc);
+  if (!inEphemeris(when.getTime())) return; // пояснення — в observationWarnings
+  const t0 = performance.now();
   const place: Place = obs.location;
   const { width: W, height: H } = result.image;
   const aa = starAltaz(result.stars.map((s) => s.ra_deg), result.stars.map((s) => s.dec_deg), when, place);

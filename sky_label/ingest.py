@@ -17,6 +17,10 @@ import exifread
 import numpy as np
 from PIL import Image, ImageOps
 
+# Межу розміру кадру перевіряє check_pixels (ASTRO_MAX_MEGAPIXELS) з поясненням; власна межа Pillow
+# (~179 Мп, DecompressionBombError) спрацювала б раніше й з незрозумілим текстом
+Image.MAX_IMAGE_PIXELS = None
+
 try:  # HEIC/HEIF з айфонів; без пакета просто не підтримується
     from pillow_heif import register_heif_opener
 
@@ -196,7 +200,7 @@ def _stretch_linear(rgb: np.ndarray, saturation: float = 0.35) -> np.ndarray:
     return (np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8)
 
 
-def _load_linear_dng(path: Path) -> np.ndarray | None:
+def _load_linear_dng(path: Path, max_megapixels: float | None = None) -> np.ndarray | None:
     """Лінійний DNG (вже дебаєризований, напр. Samsung Expert RAW з JPEG XL).
 
     LibRaw такі файли часто не відкриває, тому читаємо через tifffile.
@@ -217,6 +221,7 @@ def _load_linear_dng(path: Path) -> np.ndarray | None:
                 break
         if main is None:
             return None
+        check_pixels(int(main.imagewidth), int(main.imagelength), max_megapixels)
         a = main.asarray().astype(np.float32)
 
         def tag(name):
@@ -257,10 +262,18 @@ def _load_linear_dng(path: Path) -> np.ndarray | None:
     return np.ascontiguousarray(_apply_orientation(a[:, :, :3], orientation))
 
 
-def _load_rawpy(path: Path) -> np.ndarray:
+def check_pixels(width: int, height: int, max_megapixels: float | None) -> None:
+    """Завеликий кадр відкидається до декодування: обробка бере ~40 байтів на піксель."""
+    if max_megapixels and width * height > max_megapixels * 1e6:
+        raise UnsupportedImage(f"Кадр {width}×{height} ({width * height / 1e6:.0f} Мп) завеликий: сервер обробляє "
+                               f"кадри до {max_megapixels:g} Мп (ASTRO_MAX_MEGAPIXELS).")
+
+
+def _load_rawpy(path: Path, max_megapixels: float | None = None) -> np.ndarray:
     import rawpy
 
     with rawpy.imread(str(path)) as raw:
+        check_pixels(raw.sizes.width, raw.sizes.height, max_megapixels)
         rgb = raw.postprocess(
             use_camera_wb=True,
             no_auto_bright=True,
@@ -270,7 +283,8 @@ def _load_rawpy(path: Path) -> np.ndarray:
     return rgb.astype(np.float32) / 65535.0
 
 
-def load_image(path: Path) -> LoadedImage:
+def load_image(path: Path, max_megapixels: float | None = None) -> LoadedImage:
+    """max_megapixels — межа розміру кадру (перевіряється за заголовком, до декодування)."""
     path = Path(path)
     meta = read_meta(path)
     is_raw = path.suffix.lower() in RAW_EXTENSIONS
@@ -279,14 +293,18 @@ def load_image(path: Path) -> LoadedImage:
         linear, dng_error = None, None
         if path.suffix.lower() == ".dng":
             try:
-                linear = _load_linear_dng(path)
+                linear = _load_linear_dng(path, max_megapixels)
+            except UnsupportedImage:
+                raise
             except Exception as e:  # пошкоджений файл або невідомий кодек
                 dng_error = e
         if linear is not None:
             kind = "raw-linear"
         else:
             try:
-                linear = _load_rawpy(path)
+                linear = _load_rawpy(path, max_megapixels)
+            except UnsupportedImage:
+                raise
             except Exception as e:  # LibRaw кидає власні типи винятків
                 reason = dng_error or e
                 raise UnsupportedImage(f"Не вдалося прочитати RAW: {reason}") from e
@@ -298,6 +316,12 @@ def load_image(path: Path) -> LoadedImage:
             meta=meta,
         )
 
+    try:
+        with Image.open(path) as probe:  # лише заголовок: пікселі ще не декодовано
+            size = probe.size
+    except Exception as e:
+        raise UnsupportedImage(f"Не вдалося прочитати зображення: {e}") from e
+    check_pixels(*size, max_megapixels)
     try:
         with Image.open(path) as im:
             im = ImageOps.exif_transpose(im)

@@ -4,6 +4,11 @@
 /** Місце за замовчуванням (як у сервера): Львів. */
 export const DEFAULT_LOCATION = { lat: 49.8397, lon: 24.0297, elevation_m: 300 };
 
+/** Межі ефемериди DE421 сервера з запасом (sky.EPHEMERIS_MIN/MAX): поза ними обидві версії не рахують
+ * ні планет, ні висот, щоб результати не різнилися. */
+export const EPHEMERIS_MIN = Date.UTC(1900, 0, 1), EPHEMERIS_MAX = Date.UTC(2053, 9, 1);
+export const inEphemeris = (t: number) => t >= EPHEMERIS_MIN && t < EPHEMERIS_MAX;
+
 /** Перевірені параметри задачі (як _parse_params на сервері). time — ISO UTC. */
 export interface Params {
   time?: string;

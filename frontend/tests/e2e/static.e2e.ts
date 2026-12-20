@@ -220,18 +220,28 @@ test("кадр можна скасувати посеред обробки; че
   const { ctx, problems, page } = await context();
   // Повільна мережа: перший кадр довго «обробляється», поки завантажується база tetra3
   await ctx.route(/tetra3\.db/, async (r) => {
-    await new Promise((res) => setTimeout(res, 4000));
-    await r.continue();
+    await new Promise((res) => setTimeout(res, 15_000));
+    await r.continue().catch(() => {});
   });
   const p = await page();
   await upload(p, "first.jpg");
   await waitStatuses(p, { "first.jpg": "running" });
   await upload(p, "second.jpg");
-  const first = (await jobs(p)).find((j) => j.filename === "first.jpg")!;
+  // Після завантаження сторінка сама переходить на новий кадр — дочекатися, щоб не перебити наш перехід
+  await waitStatuses(p, { "first.jpg": "running", "second.jpg": "queued" });
+  const all = await jobs(p);
+  const first = all.find((j) => j.filename === "first.jpg")!;
+  const second = all.find((j) => j.filename === "second.jpg")!;
+  await p.waitForFunction((id) => location.hash === "#/" + id, second.id);
   await p.goto(url + "#/" + first.id);
-  await p.waitForSelector(`.pending[data-id="${first.id}"] .pending-cancel:not([hidden])`);
-  await p.click(".pending-cancel");
-  await waitStatuses(p, { "second.jpg": "done" });
+  await p.waitForSelector(`.pending[data-id="${first.id}"] .pending-cancel:not([hidden])`).catch(async (e) => {
+    throw new Error(`${e}\n${JSON.stringify(await jobs(p))}\n${await p.locator("main").innerHTML().catch(() => "")}`.slice(0, 4000));
+  });
+  await p.click(`.pending[data-id="${first.id}"] .pending-cancel`, { timeout: 10_000 }).catch(async (e) => {
+    throw new Error(`${e}\n${JSON.stringify(await jobs(p))}\n${p.url()}\n${await p.locator("main").innerHTML().catch(() => "")}`.slice(0, 3000));
+  });
+  await waitStatuses(p, { "second.jpg": "done" }, 120_000);
+  assert.ok(!(await jobs(p)).some((j) => j.filename === "first.jpg"));
   assert.deepEqual(problems, []);
   await ctx.close();
 });

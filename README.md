@@ -42,6 +42,8 @@ client_max_body_size 300m;   # як ASTRO_MAX_UPLOAD_MB
 proxy_request_buffering off; # передавати файл одразу, без буфера на диску проксі
 ```
 
+Сервер приймає запити лише з іменем хоста `localhost`, `127.0.0.1` чи `[::1]` (захист від DNS rebinding: інакше сторонній сайт у вашому браузері міг би читати ваші фото з GPS-координатами). Якщо сторінку відкривають за іншою адресою — доменом за проксі чи IP у локальній мережі — додайте її: `-e ASTRO_ALLOWED_HOSTS=sky.example.com,192.168.1.10`. Запити, що змінюють дані, приймаються лише з самої сторінки SkyLabel (перевіряються `Origin` і `Sec-Fetch-Site`), а `/observation` — лише з `Content-Type: application/json`.
+
 ## Запуск без Docker (для розробки)
 
 Потрібні Linux і Python 3.10+. astrometry.net необов'язковий: без нього працює лише tetra3rs.
@@ -119,6 +121,9 @@ python scripts/prepare_web_data.py --catalog ./catalog            # дані д�
 | `ASTRO_MAX_UPLOAD_MB` | `300` | найбільший розмір файлу |
 | `ASTRO_DEFAULT_LAT`, `ASTRO_DEFAULT_LON`, `ASTRO_DEFAULT_ELEVATION_M` | Львів: `49.8397`, `24.0297`, `300` | місце, якщо його не вказано, у EXIF немає GPS і браузер не передав звичне місце; результат тоді попереджає, що місце невідоме |
 | `ASTRO_ASTROMETRY_CPULIMIT` | `60` | скільки секунд дозволено astrometry.net |
+| `ASTRO_JOB_TIMEOUT_S` | `600` | найдовша обробка одного кадру; довша зупиняється, задача — `failed` |
+| `ASTRO_MAX_MEGAPIXELS` | `120` | найбільший кадр (перевіряється до декодування); обробка бере ~40 байтів на піксель, тож 120 Мп — це ~5 ГБ пам'яті |
+| `ASTRO_ALLOWED_HOSTS` | — | додаткові імена хоста через кому (див. «За зворотним проксі»); `*` вимикає перевірку |
 | `ASTRO_WEB_DIR` | `./frontend/dist` (у Docker `/app/web`) | зібрана сторінка |
 | `ASTRO_WEB_BUILD` | `1` | у Docker: `0` вимикає збірку фронтенду на запуску |
 
@@ -140,11 +145,13 @@ python scripts/prepare_web_data.py --catalog ./catalog            # дані д�
 | Поле | Обов'язкове | Опис |
 |---|---|---|
 | `file` | так | JPG, PNG, TIFF, WebP, HEIC або RAW (DNG, CR2, NEF, ARW…) |
-| `time` | ні | час зйомки ISO 8601 з поясом, напр. `2024-11-01T22:30:01+02:00`; має пріоритет над EXIF |
+| `time` | ні | час зйомки ISO 8601 з поясом, напр. `2024-11-01T22:30:01+02:00`; має пріоритет над EXIF; приймається від 1900-01-01 до 2053-09-30 (межі ефемериди) |
 | `lat`, `lon` | ні | координати місця зйомки, передаються разом |
 | `elevation_m` | ні | висота над рівнем моря |
 | `fov_deg` | ні | підказка: горизонтальне поле зору в градусах |
 | `fallback_lat`, `fallback_lon`, `fallback_elevation_m` | ні | «звичне місце»: береться, лише якщо в EXIF немає GPS (сторінка надсилає його сама, якщо ви його запам'ятали) |
+
+Числа можна писати з комою (`49,84`). `POST /api/jobs/{id}/observation` приймає лише `Content-Type: application/json` (інакше 415); запити, що змінюють дані, з чужого сайту або з невідомим `Host` отримують 403.
 
 Місце спостереження обирається так: `lat`/`lon` з форми → GPS з EXIF → звичне місце → місце за замовчуванням сервера.
 
@@ -204,7 +211,7 @@ Vite + TypeScript без фреймворків (`frontend/`), усе працю
 
 - **HYG Database v4.1** (David Nash, astronexus), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/): каталог зір і власні назви МАС. Завантажується під час збірки з [GitHub](https://github.com/astronexus/HYG-Database) на зафіксованому коміті.
 - **Лінії сузір'їв** — [d3-celestial](https://github.com/ofrohn/d3-celestial) (© 2015 Olaf Frohn, [BSD 3-Clause](https://github.com/ofrohn/d3-celestial/blob/master/LICENSE)), за сторінкою сузір'їв МАС. Завантажуються під час збірки на зафіксованому коміті; кожна вершина прив'язується до зорі HYG, тож лінії йдуть точно через зорі з урахуванням власного руху.
-- **JPL DE421** через пакет [skyfield-data](https://github.com/brunobord/skyfield-data) (MIT): ефемерида на 1900–2050 роки.
+- **JPL DE421** через пакет [skyfield-data](https://github.com/brunobord/skyfield-data) (MIT): ефемерида на 1899–2053 роки; сервер і статична версія приймають час з 1900-01-01 до 2053-09-30, а для кадрів з часом поза цими межами не рахують планет і висот (з попередженням).
 - **Gaia DR3** через пакет `gaia-catalog` (залежність tetra3rs): база шаблонів для tetra3rs.
 - **astrometry.net** та індекси Tycho-2 з репозиторію Ubuntu.
 - Статична версія: [astronomy-engine](https://github.com/cosinekitty/astronomy) (MIT) — положення планет, Місяця й Сонця; [exifr](https://github.com/MikeKovarik/exifr) (MIT) — EXIF; [tetra3](https://github.com/ssmichael1/tetra3rs) (MIT і Apache-2.0) — розв'язувач у WebAssembly.

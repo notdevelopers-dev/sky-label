@@ -39,6 +39,9 @@ def test_observation_warnings():
     assert pipeline._observation_warnings(obs(t, "default"))[0].startswith("Місце зйомки невідоме")
     assert pipeline._observation_warnings(obs(None, "default"))[0].startswith("Час зйомки невідомий")
     assert "без часового поясу" in pipeline._observation_warnings(obs(None, "exif", "2025:04:19 21:54:31"))[0]
+    # Годинник камери за межами ефемериди: одне пояснення, без попередження про місце
+    w = pipeline._observation_warnings(obs("2060-01-01T00:00:00+00:00", "default"))
+    assert len(w) == 1 and "поза межами ефемериди" in w[0]
 
 
 def test_reobserve_needs_a_solved_frame():

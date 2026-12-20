@@ -27,14 +27,15 @@ import functools
 import json
 import logging
 import math
+import re
 import shutil
 from dataclasses import asdict
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from aiohttp import web
 
-from . import __version__, catalog, pipeline, solve
+from . import __version__, catalog, pipeline, sky, solve
 from .config import Config
 from .ingest import RAW_EXTENSIONS
 from .jobs import DONE, JobManager
@@ -48,10 +49,15 @@ _dumps = functools.partial(json.dumps, ensure_ascii=False)
 
 CFG = web.AppKey("cfg", Config)
 JOBS = web.AppKey("jobs", JobManager)
+ALLOWED = web.AppKey("allowed_hosts", object)
 
 
 class BadRequest(Exception):
     pass
+
+
+async def _off_loop(fn, *args):
+    return await asyncio.get_running_loop().run_in_executor(None, functools.partial(fn, *args))
 
 
 def _json(data, status: int = 200) -> web.Response:
@@ -74,26 +80,59 @@ def _job_json(job, with_result: dict | None = None) -> dict:
 # ---------------------------------------------------------------- параметри
 
 
+# Числа й час розбираються однаково тут і в статичній версії (frontend/src/engine/params.ts):
+# власні регулярні вирази замість float() і datetime.fromisoformat, які приймають більше
+# («1_000», «nan», «2024-W01»), ніж уміє JavaScript. Спільні випадки — tests/params_cases.json.
+_NUMBER = re.compile(r"[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)(?:[eE][+-]?\d+)?")
+_TIME = re.compile(r"(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)(?::(\d\d)(?:[.,](\d+))?)?\s*(Z|[+-]\d\d(?::?\d\d)?)?",
+                   re.IGNORECASE)
+TIME_RANGE_ERROR = "підтримуються дати з 1900-01-01 до 2053-09-30 (межі ефемериди)"
+
+
 def _parse_float(name: str, raw: str, lo: float, hi: float) -> float:
-    try:
-        v = float(raw)
-    except ValueError:
-        raise BadRequest(f"{name}: очікується число") from None
+    raw = raw.strip()
+    if not _NUMBER.fullmatch(raw):
+        raise BadRequest(f"{name}: очікується число")
+    v = float(raw.replace(",", "."))
     if not math.isfinite(v) or not lo <= v <= hi:
         raise BadRequest(f"{name}: має бути в межах {lo:g}…{hi:g}")
     return v
 
 
+def parse_time(raw: str) -> datetime:
+    """ISO 8601 з часовим поясом → UTC, з точністю до мілісекунди (як Date у JavaScript)."""
+    m = _TIME.fullmatch(raw.strip())
+    if not m:
+        raise BadRequest("time: очікується ISO 8601, напр. 2024-11-01T22:30:01+02:00")
+    if m[8] is None:
+        raise BadRequest("time: вкажіть часовий пояс (+02:00 або Z)")
+    tz = m[8].upper()
+    sign = -1 if tz.startswith("-") else 1
+    off = tz.lstrip("+-").replace(":", "")
+    try:
+        oh, om = (0, 0) if tz == "Z" else (int(off[:2]), int(off[2:] or 0))
+        if oh > 23 or om > 59:
+            raise ValueError
+        offset = sign * timedelta(hours=oh, minutes=om)
+        frac = int((m[7] or "0")[:3].ljust(3, "0")) * 1000
+        t = datetime(int(m[1]), int(m[2]), int(m[3]), int(m[4]), int(m[5]), int(m[6] or 0), frac,
+                     tzinfo=timezone(offset))
+    except ValueError:
+        raise BadRequest("time: такої дати чи часу не буває") from None
+    try:
+        t = t.astimezone(timezone.utc)
+    except OverflowError:  # 0001-01-01 з додатним поясом — раніше за найменшу дату Python
+        raise BadRequest(f"time: {TIME_RANGE_ERROR}") from None
+    if not sky.in_ephemeris(t):
+        raise BadRequest(f"time: {TIME_RANGE_ERROR}")
+    return t
+
+
 def _parse_params(fields: dict[str, str]) -> dict:
     p: dict = {}
+    fields = {k: v.strip() for k, v in fields.items() if isinstance(v, str)}
     if fields.get("time"):
-        try:
-            t = datetime.fromisoformat(fields["time"].strip())
-        except ValueError:
-            raise BadRequest("time: очікується ISO 8601, напр. 2024-11-01T22:30:01+02:00") from None
-        if t.tzinfo is None:
-            raise BadRequest("time: вкажіть часовий пояс (+02:00 або Z)")
-        p["time"] = t.astimezone(timezone.utc).isoformat()
+        p["time"] = parse_time(fields["time"]).isoformat()
     has_lat, has_lon = bool(fields.get("lat")), bool(fields.get("lon"))
     if has_lat != has_lon:
         raise BadRequest("lat і lon передаються разом")
@@ -113,6 +152,65 @@ def _parse_params(fields: dict[str, str]) -> dict:
     if fields.get("fallback_elevation_m"):
         p["fallback_elevation_m"] = _parse_float("fallback_elevation_m", fields["fallback_elevation_m"], -500, 9000)
     return p
+
+
+# ---------------------------------------------------------------- захист локального API
+
+LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1"}
+
+
+def _host_name(host: str) -> str:
+    """Ім'я з заголовка Host без порту: «127.0.0.1:8080» → «127.0.0.1», «[::1]:8080» → «[::1]»."""
+    host = host.strip().lower()
+    if host.startswith("["):
+        return host[:host.find("]") + 1]
+    return host.rsplit(":", 1)[0] if host.count(":") == 1 else host
+
+
+def _allowed_hosts(cfg: Config) -> set[str] | None:
+    """None — будь-які (ASTRO_ALLOWED_HOSTS=*)."""
+    if "*" in cfg.allowed_hosts:
+        return None
+    hosts = LOCAL_HOSTS | set(cfg.allowed_hosts)
+    if cfg.host not in ("0.0.0.0", "::", ""):
+        hosts.add(_host_name(cfg.host))
+    return hosts
+
+
+@web.middleware
+async def guard(request: web.Request, handler):
+    """Захист сервера на localhost від сторонніх сайтів у браузері користувача.
+
+    - Host не зі списку — відмова: так сайт не стане «тим самим походженням» через DNS rebinding
+      і не прочитає фото з GPS-координатами.
+    - Запити, що змінюють дані, — лише з цієї ж сторінки (Origin / Sec-Fetch-Site): інакше будь-який
+      сайт міг би простим POST-запитом завантажувати файли чи міняти час і місце кадрів (CSRF).
+    """
+    allowed = request.app[ALLOWED]
+    host = _host_name(request.host or "")
+    if allowed is not None and host not in allowed:
+        return _error(403, f"Невідоме ім'я хоста «{host}». Якщо сервер відкривають за цією адресою, "
+                           "додайте її в ASTRO_ALLOWED_HOSTS.")
+    if request.method not in ("GET", "HEAD", "OPTIONS"):
+        site = request.headers.get("Sec-Fetch-Site")
+        origin = request.headers.get("Origin")
+        if site is not None and site not in ("same-origin", "none"):
+            return _error(403, "Запит з іншого сайту відхилено")
+        if origin is not None and origin != "null":
+            from urllib.parse import urlsplit
+            if urlsplit(origin).netloc.lower() != (request.host or "").lower():
+                return _error(403, "Запит з іншого сайту відхилено")
+        elif origin == "null":
+            return _error(403, "Запит з іншого сайту відхилено")
+    return await handler(request)
+
+
+def _content_disposition(filename: str) -> str:
+    """attachment з іменем у UTF-8 (RFC 6266) і ASCII-запасом без лапок і керівних символів."""
+    from urllib.parse import quote
+
+    ascii_name = "".join(c if 32 <= ord(c) < 127 and c not in '"\\' else "_" for c in filename) or "photo"
+    return f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(filename, safe="")}'
 
 
 # ---------------------------------------------------------------- обробники
@@ -145,6 +243,7 @@ async def create_job(request: web.Request) -> web.Response:
     reader = await request.multipart()
     fields: dict[str, str] = {}
     job_id = job_dir = original = filename = None
+    job = None
     try:
         async for part in reader:
             if part.name == "file" and part.filename:
@@ -170,12 +269,13 @@ async def create_job(request: web.Request) -> web.Response:
         if job_id is None:
             raise BadRequest("Немає поля file")
         params = _parse_params(fields)
+        job = jobs.submit(job_id, filename, original, params)
     except BadRequest as e:
-        if job_dir is not None:
-            shutil.rmtree(job_dir, ignore_errors=True)
         return _error(400, str(e))
-
-    job = jobs.submit(job_id, filename, original, params)
+    finally:
+        # Задачу не створено (помилка в даних, обрив з'єднання, завеликий запит…): прибрати її теку
+        if job is None and job_dir is not None:
+            shutil.rmtree(job_dir, ignore_errors=True)
     return _json(_job_json(job), status=202)
 
 
@@ -189,7 +289,9 @@ async def get_job(request: web.Request) -> web.Response:
     job = jobs.get(request.match_info["id"])
     if job is None:
         return _error(404, "Задачу не знайдено")
-    return _json(_job_json(job, jobs.result(job.id) if job.status == DONE else None))
+    # result.json буває в кілька МБ: читання й розбір — не в циклі подій, щоб не гальмувати інші запити
+    result = await _off_loop(jobs.result, job.id) if job.status == DONE else None
+    return _json(_job_json(job, result))
 
 
 async def get_preview(request: web.Request) -> web.StreamResponse:
@@ -198,7 +300,8 @@ async def get_preview(request: web.Request) -> web.StreamResponse:
     f = jobs.job_dir(request.match_info["id"]) / "preview.jpg"
     if job is None or not f.is_file():
         return _error(404, "Прев'ю ще немає")
-    return web.FileResponse(f, headers={"Cache-Control": "private, max-age=3600"})
+    # no-cache: браузер перепитує (з ETag це 304), тож прев'ю, запитане посеред обробки, не застрягає в кеші
+    return web.FileResponse(f, headers={"Cache-Control": "private, no-cache"})
 
 
 async def get_original(request: web.Request) -> web.StreamResponse:
@@ -207,7 +310,7 @@ async def get_original(request: web.Request) -> web.StreamResponse:
     if job is None:
         return _error(404, "Задачу не знайдено")
     return web.FileResponse(jobs.job_dir(job.id) / job.original, headers={
-        "Content-Disposition": f'attachment; filename="{job.filename}"'})
+        "Content-Disposition": _content_disposition(job.filename)})
 
 
 async def delete_job(request: web.Request) -> web.Response:
@@ -229,6 +332,9 @@ async def set_observation(request: web.Request) -> web.Response:
         return _error(404, "Задачу не знайдено")
     if job.status != DONE:
         return _error(409, "Кадр ще не оброблено")
+    if request.content_type != "application/json":
+        # Лише JSON: text/plain сторонній сайт міг би надіслати без попереднього CORS-запиту
+        return _error(415, "Очікується Content-Type: application/json")
     try:
         body = await request.json()
         if not isinstance(body, dict):
@@ -243,13 +349,13 @@ async def set_observation(request: web.Request) -> web.Response:
         return _error(400, str(e))
     if not params:
         return _error(400, "Вкажіть час (time) або місце (lat і lon)")
-    result = jobs.result(job_id)
+    result = await _off_loop(jobs.result, job_id)
     if result is None or not result.get("solved"):
         return _error(409, "Кадр не розв'язано: висоти й планети рахувати нема від чого")
     when = datetime.fromisoformat(params["time"]) if "time" in params else None
     result = await asyncio.get_running_loop().run_in_executor(None, functools.partial(
         pipeline.reobserve, result, cfg, when, params.get("lat"), params.get("lon"), params.get("elevation_m")))
-    job = jobs.save_result(job_id, result, params)
+    job = await _off_loop(jobs.save_result, job_id, result, params)
     return _json(_job_json(job, result))
 
 
@@ -268,8 +374,9 @@ async def index(request: web.Request) -> web.StreamResponse:
 
 
 def create_app(cfg: Config) -> web.Application:
-    app = web.Application(client_max_size=(cfg.max_upload_mb + 1) * 1024 * 1024)
+    app = web.Application(client_max_size=(cfg.max_upload_mb + 1) * 1024 * 1024, middlewares=[guard])
     app[CFG] = cfg
+    app[ALLOWED] = _allowed_hosts(cfg)
     app[JOBS] = JobManager(cfg)
 
     async def on_startup(app: web.Application) -> None:

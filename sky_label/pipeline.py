@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -58,6 +59,10 @@ def _observation_warnings(obs: dict) -> list[str]:
                        "щоб порахувати планети й висоту над горизонтом.")
         else:
             out.append("Час зйомки невідомий: планети й висота над горизонтом не рахуються.")
+    elif not sky.in_ephemeris(datetime.fromisoformat(obs["time_utc"])):
+        out.append(f"Час зйомки {obs['time_utc'][:10]} поза межами ефемериди (1900-01-01…2053-09-30): "
+                   "планети й висота над горизонтом не рахуються. Перевірте годинник камери або вкажіть час.")
+        return out
     loc = obs["location"]
     if loc["source"] == "default" and obs["time_utc"] is not None:
         out.append(f"Місце зйомки невідоме (у EXIF немає GPS): висоти, азимути, горизонт і Місяць "
@@ -93,8 +98,11 @@ def process(image_path: Path, preview_path: Path, cfg: Config, ov: Overrides | N
     timings: dict[str, float] = {}
 
     with _timed(timings, "load_s"):
-        im = load_image(image_path)
-        Image.fromarray(im.preview).save(preview_path, "JPEG", quality=90)
+        im = load_image(image_path, cfg.max_megapixels)
+        # Через тимчасовий файл: сервер віддає прев'ю ще під час обробки, і браузер не має отримати недописаний JPEG
+        tmp = preview_path.with_name(preview_path.name + ".tmp")
+        Image.fromarray(im.preview).save(tmp, "JPEG", quality=90)
+        os.replace(tmp, preview_path)
     observation = _observation(ov, im.meta, cfg)
     with _timed(timings, "detect_s"):
         dets = detect(im.gray, rgb=im.preview if im.kind == "raster" else None)
@@ -219,8 +227,10 @@ def _apply_observation(result: dict, wcs, dets: np.ndarray) -> None:
     result["timings"].pop("sky_s", None)
     if obs["time_utc"] is None:
         return
-    t0 = time.perf_counter()
     when = datetime.fromisoformat(obs["time_utc"])
+    if not sky.in_ephemeris(when):
+        return  # пояснення — у _observation_warnings
+    t0 = time.perf_counter()
     lat, lon, elev = loc["lat"], loc["lon"], loc["elevation_m"]
     W, H = result["image"]["width"], result["image"]["height"]
     if stars:

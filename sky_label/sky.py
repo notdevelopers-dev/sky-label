@@ -1,12 +1,12 @@
 """Планети, Місяць і горизонтальна система координат (висота й азимут).
 
 Ефемерида de421 (JPL) береться з пакета skyfield-data, тож інтернет не потрібен.
-Вона покриває 1900–2050 роки.
+Вона покриває 1899-07-29…2053-10-09; поза EPHEMERIS_MIN…EPHEMERIS_MAX нічого не рахуємо.
 """
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import lru_cache
 
 import numpy as np
@@ -29,6 +29,15 @@ BODIES = [
 
 # Стандартна атмосфера для оцінки рефракції
 REFRACTION = {"temperature_C": 10.0, "pressure_mbar": 1010.0}
+
+
+# Межі DE421 з запасом. Ті самі межі — у статичній версії (frontend/src/engine/common.ts)
+EPHEMERIS_MIN = datetime(1900, 1, 1, tzinfo=timezone.utc)
+EPHEMERIS_MAX = datetime(2053, 10, 1, tzinfo=timezone.utc)
+
+
+def in_ephemeris(when: datetime) -> bool:
+    return EPHEMERIS_MIN <= when < EPHEMERIS_MAX
 
 
 @lru_cache(maxsize=1)

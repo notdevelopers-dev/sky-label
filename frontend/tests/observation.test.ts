@@ -28,6 +28,8 @@ test("попередження про час і місце", () => {
   assert.ok(observationWarnings(obs(t, "default"))[0].startsWith("Місце зйомки невідоме"));
   assert.ok(observationWarnings(obs(null, "default"))[0].startsWith("Час зйомки невідомий"));
   assert.ok(observationWarnings(obs(null, "exif", "2025-04-19T21:54:31"))[0].includes("без часового поясу"));
+  const w = observationWarnings(obs("2060-01-01T00:00:00+00:00", "default"));
+  assert.ok(w.length === 1 && w[0].includes("поза межами ефемериди"), JSON.stringify(w));
 });
 
 test("reobserve потребує розв'язаного кадру", () => {

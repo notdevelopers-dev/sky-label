@@ -45,6 +45,15 @@ class Job:
     finished: str | None = None
     error: str | None = None
     params: dict = field(default_factory=dict)
+    # Скільки разів задачу брали в обробку (див. MAX_ATTEMPTS)
+    attempts: int = 0
+
+
+# Задача, посеред якої сервер двічі зупинився (напр. контейнер убито через пам'ять), більше не береться:
+# інакше після кожного перезапуску сервер падав би на тому самому кадрі знову.
+MAX_ATTEMPTS = 2
+CRASHED = ("Обробку цього кадру двічі обірвано разом із сервером — ймовірно, забракло пам'яті. "
+           "Спробуйте менший кадр або дайте контейнеру більше пам'яті.")
 
 
 # ---------------------------------------------------- робочий процес
@@ -107,16 +116,24 @@ class JobManager:
         os.replace(tmp, p)
 
     def _load_existing(self) -> None:
-        for d in sorted(self.root.iterdir()):
+        loaded = []
+        for d in self.root.iterdir():
             f = d / "job.json"
             if not f.is_file():
+                # Тека без job.json — завантаження, що обірвалося до створення задачі
+                if d.is_dir():
+                    log.warning("Тека %s без job.json, видаляю", d.name)
+                    shutil.rmtree(d, ignore_errors=True)
                 continue
             try:
-                job = Job(**json.loads(f.read_text(encoding="utf-8")))
+                loaded.append(Job(**json.loads(f.read_text(encoding="utf-8"))))
             except Exception:
                 log.warning("Пошкоджений %s, пропускаю", f)
-                continue
-            if job.status in (QUEUED, RUNNING):
+        for job in sorted(loaded, key=lambda j: j.created):  # черга — у порядку завантаження
+            if job.status == RUNNING and job.attempts >= MAX_ATTEMPTS:
+                job.status, job.error, job.finished = FAILED, CRASHED, _now()
+                self._save(job)
+            elif job.status in (QUEUED, RUNNING):
                 # Сервер зупинили посеред обробки: поставити в чергу знову
                 job.status, job.started = QUEUED, None
                 self._save(job)
@@ -124,9 +141,17 @@ class JobManager:
             self.jobs[job.id] = job
 
     # -- життєвий цикл
+    def _kill_pool(self) -> None:
+        """Зупинити робочий процес, навіть якщо він посеред обробки (shutdown сам його не перериває)."""
+        if not self.pool:
+            return
+        for p in list(getattr(self.pool, "_processes", {}).values()):
+            p.kill()
+        self.pool.shutdown(wait=False, cancel_futures=True)
+        self.pool = None
+
     async def _make_pool(self) -> None:
-        if self.pool:
-            self.pool.shutdown(wait=False, cancel_futures=True)
+        self._kill_pool()
         ctx = multiprocessing.get_context("spawn")
         self.pool = ProcessPoolExecutor(max_workers=1, mp_context=ctx,
                                         initializer=_worker_init, initargs=(self.cfg,))
@@ -136,12 +161,17 @@ class JobManager:
         await self._make_pool()
         self._load_existing()
         self._task = asyncio.create_task(self._run())
+        self._task.add_done_callback(self._queue_stopped)
+
+    @staticmethod
+    def _queue_stopped(task: asyncio.Task) -> None:
+        if not task.cancelled() and task.exception() is not None:
+            log.critical("Черга задач зупинилася: %r", task.exception(), exc_info=task.exception())
 
     async def stop(self) -> None:
         if self._task:
             self._task.cancel()
-        if self.pool:
-            self.pool.shutdown(wait=False, cancel_futures=True)
+        self._kill_pool()
 
     # -- операції
     def new_job_dir(self) -> tuple[str, Path]:
@@ -184,26 +214,50 @@ class JobManager:
         return True
 
     async def _run(self) -> None:
-        loop = asyncio.get_running_loop()
         while True:
             job_id = await self.queue.get()
-            job = self.jobs.get(job_id)
-            if job is None or job.status != QUEUED:
-                continue
-            job.status, job.started = RUNNING, _now()
-            self._save(job)
             try:
-                await loop.run_in_executor(self.pool, _worker_run, str(self.job_dir(job_id)),
-                                           job.original, job.params)
-                job.status = DONE
-            except BrokenProcessPool:
-                # Робочий процес аварійно завершився (напр. збій у нативній бібліотеці)
-                log.error("Задача %s: робочий процес упав, перезапускаю", job_id)
-                job.status, job.error = FAILED, "Робочий процес аварійно завершився"
+                await self._process(job_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # Збій поза самою обробкою (диск заповнено, пул не перезапустився…): черга має жити далі
+                log.exception("Черга: збій на задачі %s", job_id)
+                await asyncio.sleep(5)
+
+    async def _process(self, job_id: str) -> None:
+        job = self.jobs.get(job_id)
+        if job is None or job.status != QUEUED:
+            return
+        job.status, job.started, job.attempts = RUNNING, _now(), job.attempts + 1
+        self._save(job)
+        try:
+            if self.pool is None:
                 await self._make_pool()
-            except Exception as e:
-                log.error("Задача %s: %s", job_id, traceback.format_exc())
-                job.status, job.error = FAILED, f"{type(e).__name__}: {e}"
-            job.finished = _now()
-            if job_id in self.jobs:
-                self._save(job)
+            fut = asyncio.get_running_loop().run_in_executor(
+                self.pool, _worker_run, str(self.job_dir(job_id)), job.original, job.params)
+            await asyncio.wait_for(fut, timeout=self.cfg.job_timeout_s)
+            job.status, job.error = DONE, None
+        except asyncio.TimeoutError:
+            log.error("Задача %s: довше %g с, зупиняю робочий процес", job_id, self.cfg.job_timeout_s)
+            job.status, job.error = FAILED, f"Обробка тривала довше {self.cfg.job_timeout_s:g} с і була зупинена"
+            await self._restart_pool()
+        except BrokenProcessPool:
+            # Робочий процес аварійно завершився (напр. збій у нативній бібліотеці чи нестача пам'яті)
+            log.error("Задача %s: робочий процес упав, перезапускаю", job_id)
+            job.status, job.error = FAILED, "Робочий процес аварійно завершився (можливо, забракло пам'яті)"
+            await self._restart_pool()
+        except Exception as e:
+            log.error("Задача %s: %s", job_id, traceback.format_exc())
+            job.status, job.error = FAILED, f"{type(e).__name__}: {e}"
+        job.finished = _now()
+        if job_id in self.jobs:
+            self._save(job)
+
+    async def _restart_pool(self) -> None:
+        try:
+            await self._make_pool()
+        except Exception:
+            # Наступна задача спробує ще раз (_process створює пул, якщо його немає)
+            log.exception("Не вдалося перезапустити робочий процес")
+            self._kill_pool()

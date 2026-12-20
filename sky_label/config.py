@@ -27,6 +27,13 @@ class Config:
     astrometry_cpulimit_s: int
     # Зібраний фронтенд (index.html + assets/). У Docker його збирає entrypoint під час запуску.
     web_dir: Path
+    # Найдовша обробка одного кадру, с: зависле декодування чи розв'язок не блокує чергу назавжди.
+    job_timeout_s: float = 600
+    # Найбільший кадр, мегапікселі: обробка бере ~40 байтів на піксель (120 Мп ≈ 5 ГБ пам'яті).
+    max_megapixels: float = 120
+    # Імена хоста, з якими приймаються запити (захист від DNS rebinding). Порожньо — лише localhost,
+    # 127.0.0.1, [::1] та ASTRO_HOST; «*» — будь-які (за зворотним проксі, що сам перевіряє Host).
+    allowed_hosts: tuple[str, ...] = ()
 
 
 def load() -> Config:
@@ -41,4 +48,7 @@ def load() -> Config:
         default_elevation_m=_float("ASTRO_DEFAULT_ELEVATION_M", 300),
         astrometry_cpulimit_s=int(os.environ.get("ASTRO_ASTROMETRY_CPULIMIT", 60)),
         web_dir=Path(os.environ.get("ASTRO_WEB_DIR", Path(__file__).parent.parent / "frontend" / "dist")),
+        job_timeout_s=_float("ASTRO_JOB_TIMEOUT_S", 600),
+        max_megapixels=_float("ASTRO_MAX_MEGAPIXELS", 120),
+        allowed_hosts=tuple(h.strip().lower() for h in os.environ.get("ASTRO_ALLOWED_HOSTS", "").split(",") if h.strip()),
     )

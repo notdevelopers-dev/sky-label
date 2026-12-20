@@ -1,0 +1,61 @@
+"""Захист локального API: Host (DNS rebinding), Origin/Sec-Fetch-Site (CSRF), ім'я файлу в заголовку."""
+
+import asyncio
+from dataclasses import replace
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestClient, TestServer
+
+from sky_label.server import ALLOWED, _allowed_hosts, _content_disposition, guard
+from test_observation import CFG
+
+
+async def _ok(request):
+    return web.Response(text="ok")
+
+
+def call(method, headers, allowed_hosts=()):
+    async def run():
+        app = web.Application(middlewares=[guard])
+        app[ALLOWED] = _allowed_hosts(replace(CFG, host="127.0.0.1", allowed_hosts=allowed_hosts))
+        app.router.add_route("*", "/x", _ok)
+        async with TestClient(TestServer(app)) as client:
+            r = await client.request(method, "/x", headers=headers)
+            return r.status
+    return asyncio.run(run())
+
+
+@pytest.mark.parametrize("host, allowed, status", [
+    ("127.0.0.1:8080", (), 200),
+    ("localhost:8080", (), 200),
+    ("[::1]:8080", (), 200),
+    ("evil.example:8080", (), 403),             # DNS rebinding: ім'я чужого сайту, адреса — 127.0.0.1
+    ("sky.local", ("sky.local",), 200),
+    ("anything.example", ("*",), 200),
+])
+def test_host_is_checked(host, allowed, status):
+    assert call("GET", {"Host": host}, allowed) == status
+
+
+@pytest.mark.parametrize("headers, status", [
+    ({"Origin": "http://127.0.0.1:8080", "Sec-Fetch-Site": "same-origin"}, 200),
+    ({}, 200),                                   # curl, скрипти: без Origin
+    ({"Origin": "https://evil.example"}, 403),
+    ({"Sec-Fetch-Site": "cross-site"}, 403),
+    ({"Origin": "null"}, 403),                   # пісочниця чи file://
+])
+def test_writes_only_from_the_same_page(headers, status):
+    assert call("POST", {"Host": "127.0.0.1:8080", **headers}) == status
+
+
+def test_reads_from_other_sites_are_not_blocked_by_origin():
+    # Читання відповіді чужим сайтом і так блокує браузер (немає CORS); головне — Host
+    assert call("GET", {"Host": "127.0.0.1:8080", "Sec-Fetch-Site": "cross-site"}) == 200
+
+
+def test_content_disposition_keeps_unicode_and_cannot_break_the_header():
+    v = _content_disposition('зоря "a".jpg')
+    assert v.startswith('attachment; filename="')
+    assert v.count('"') == 2
+    assert "filename*=UTF-8''%D0%B7%D0%BE%D1%80%D1%8F%20%22a%22.jpg" in v
