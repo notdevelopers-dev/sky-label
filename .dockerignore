@@ -5,3 +5,7 @@ catalog/
 *.pyc
 frontend/node_modules/
 frontend/dist/
+# Статична версія й тести: у серверний образ не потрібні (дані статичної версії — ще й під іншою ліцензією)
+frontend/dist-static/
+frontend/static-public/data/
+frontend/tests/e2e/.photo/

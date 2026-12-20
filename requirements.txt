@@ -10,4 +10,6 @@ scipy==1.18.1
 skyfield==1.55
 skyfield-data==7.0.0
 tetra3rs==0.14.0
+# Каталог, з якого tetra3rs будує tetra3.db (залежність tetra3rs): закріплено, бо від версії залежить база
+gaia-catalog==0.1.3
 tifffile==2026.10.15

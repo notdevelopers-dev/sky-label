@@ -95,3 +95,15 @@ def test_timeout_fails_the_job_and_restarts_the_worker(tmp_path, monkeypatch):
     assert "довше" in m.jobs[job.id].error
     assert m.jobs[job.id].attempts == 1
     assert restarted
+
+
+def test_save_result_after_delete_returns_none_and_leaves_no_folder(tmp_path):
+    """DELETE посеред перерахунку часу й місця: 404, а не 500, і тека не з'являється знову."""
+    m = manager(tmp_path)
+    job = Job(id="f" * 32, filename="f.jpg", original="o.jpg", status=DONE)
+    put(m, job)
+    m._load_existing()
+    assert m.save_result(job.id, {"solved": True}, {"lat": 1.0}).params == {"lat": 1.0}
+    assert m.delete(job.id)
+    assert m.save_result(job.id, {"solved": True}, {"lat": 2.0}) is None
+    assert not m.job_dir(job.id).exists()

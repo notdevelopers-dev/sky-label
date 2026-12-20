@@ -105,14 +105,21 @@ export async function readMeta(buf: ArrayBuffer): Promise<ImageMeta> {
     let us = 0;
     if (sub && /^\d+$/.test(sub)) us = sub.length <= 6 ? Number(sub.padEnd(6, "0")) : Math.round(Number(sub) / 10 ** (sub.length - 6));
     const base = new Date(`${mt[1]}-${mt[2]}-${mt[3]}T${mt[4]}:${mt[5]}:${mt[6]}Z`);
+    // Дати, якої не буває (30 лютого, 24:00:00, рік 0), Date тихо переносить на іншу; strptime у Python
+    // її відкидає — тож і тут часу немає
+    const [Y, Mo, D, H, Mi, S] = mt.slice(1).map(Number);
+    const real = Y >= 1 && base.getUTCFullYear() === Y && base.getUTCMonth() + 1 === Mo && base.getUTCDate() === D &&
+      base.getUTCHours() === H && base.getUTCMinutes() === Mi && base.getUTCSeconds() === S;
     base.setUTCSeconds(base.getUTCSeconds() + Math.floor(us / 1e6));
     us %= 1e6;
     const frac = us ? "." + String(us).padStart(6, "0") : "";
     const off = str(orig ? t.OffsetTimeOriginal : t.OffsetTimeDigitized) ?? str(t.OffsetTime);
-    if (!Number.isNaN(base.getTime())) {
-      if (off && /^[+-]\d\d:\d\d$/.test(off)) {
-        const sign = off[0] === "-" ? -1 : 1;
-        const d = new Date(base.getTime() - sign * (Number(off.slice(1, 3)) * 60 + Number(off.slice(4))) * 60000);
+    const offMin = off && /^[+-]\d\d:\d\d$/.test(off) ? Number(off.slice(1, 3)) * 60 + Number(off.slice(4)) : null;
+    // Пояс від 24 год і більше Python (timezone) відкидає разом із часом
+    if (real && !(offMin != null && offMin >= 24 * 60)) {
+      if (offMin != null) {
+        const sign = off![0] === "-" ? -1 : 1;
+        const d = new Date(base.getTime() - sign * offMin * 60000);
         m.time_utc = `${isoUtc(d).slice(0, 19)}${frac}+00:00`;
       } else m.local_time_without_offset = base.toISOString().slice(0, 19) + frac;
     }

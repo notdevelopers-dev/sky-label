@@ -195,15 +195,26 @@ class JobManager:
         f = self.job_dir(job_id) / "result.json"
         return json.loads(f.read_text(encoding="utf-8")) if f.is_file() else None
 
-    def save_result(self, job_id: str, result: dict, params: dict) -> Job:
-        """Записати оновлений результат (напр. новий час чи місце) і параметри задачі."""
+    def save_result(self, job_id: str, result: dict, params: dict) -> Job | None:
+        """Записати оновлений результат (напр. новий час чи місце) і параметри задачі.
+        None — задачу тим часом видалили (перерахунок триває секунду, DELETE міг прийти посередині)."""
+        if job_id not in self.jobs:
+            return None
         d = self.job_dir(job_id)
-        tmp = d / "result.json.tmp"
-        tmp.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, d / "result.json")
-        job = self.jobs[job_id]
-        job.params.update(params)
-        self._save(job)
+        try:
+            tmp = d / "result.json.tmp"
+            tmp.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            os.replace(tmp, d / "result.json")
+            job = self.jobs.get(job_id)
+            if job is None:
+                return None
+            job.params.update(params)
+            self._save(job)
+        except FileNotFoundError:          # теку видалено посеред запису
+            return None
+        if job_id not in self.jobs:         # видалено після запису: не лишати теку без задачі
+            shutil.rmtree(d, ignore_errors=True)
+            return None
         return job
 
     def delete(self, job_id: str) -> bool:

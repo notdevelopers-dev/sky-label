@@ -165,6 +165,9 @@ const isQuota = (e: unknown) => (e as DOMException | null)?.name === "QuotaExcee
  * кадру: задача лишається в черзі, а сторінка показує причину. */
 class EngineUnavailable extends ApiError {}
 
+/** Обробник закрили навмисно (кадр видалено, бездіяльність): це не збій рушія, у заголовку його не показувати. */
+class Stopped extends ApiError {}
+
 /**
  * Один Web Worker з рушієм. Їх два: `engine` обробляє кадри (тримає каталог і базу tetra3), `observer`
  * лише перераховує час і місце. Так перерахунок не чекає за довгою обробкою, а таймаут чи збій одного
@@ -194,7 +197,7 @@ class EngineWorker {
   private armIdle() {
     clearTimeout(this.idleTimer);
     this.idleTimer = setTimeout(() => {
-      if (!this.pending.size && !this.busy()) this.stop("Обробник закрито");
+      if (!this.pending.size && !this.busy()) this.stop("", new Stopped("Обробник закрито"));
     }, IDLE_RELEASE_MS);
   }
 
@@ -259,6 +262,7 @@ function init() {
     (i) => ((engineError = null), i),
     (e: Error) => {
       ready = null;
+      if (e instanceof Stopped) throw e; // кадр видалили, поки рушій піднімався: рушій тут ні до чого
       engineError = e.message;
       throw e instanceof EngineUnavailable ? e : new EngineUnavailable(e.message);
     });
@@ -379,7 +383,7 @@ async function erase(id: string) {
     for (const s of ALL_STORES) t.objectStore(s).delete(id);
     return () => undefined;
   });
-  if (currentJob === id) engine.stop("Кадр видалено");
+  if (currentJob === id) engine.stop("", new Stopped("Кадр видалено"));
   forgetUrls(id);
 }
 
@@ -486,6 +490,10 @@ async function withLinks(j: StoredJob, result?: Result | null): Promise<Job> {
   };
 }
 
+/** Кадри з адресами в кеші. Яких із них уже немає в сховищі (видалила інша вкладка чи межа сховища в ній),
+ *  тих адреси звільняє jobs(): інакше вони тримали б файли в пам'яті цієї вкладки. */
+const cachedIds = () => new Set([urls, thumbUrls, displayUrls].flatMap((m) => [...m.keys()]));
+
 function forgetUrls(id: string) {
   for (const m of [urls, thumbUrls, displayUrls]) revoke(m, id);
 }
@@ -535,7 +543,11 @@ async function lead() {
   for (const j of await allJobs())
     if (j.status === "running")
       await updateJob(j.id, (c) => c.status !== "running" ? null
-        : (c.attempts ?? 1) >= MAX_ATTEMPTS ? { ...c, status: "failed", error: CRASHED, finished: now() }
+        : (c.attempts ?? 1) >= MAX_ATTEMPTS ? {
+          ...c, status: "failed", error: CRASHED, finished: now(),
+          // Оригінал видаляється тут же (dropFile), тож і в обліку сховища його вже немає
+          ...(keepsOriginal(c) ? {} : { sizes: { original: 0, copies: c.sizes?.copies ?? 0, result: c.sizes?.result ?? 0 } }),
+        }
         : { ...c, status: "queued", started: null },
       // Провалений кадр не обробиться знову, тож його оригінал (якщо не просили зберігати) більше не потрібен
       { dropFile: !keepsOriginal(j) && (j.attempts ?? 1) >= MAX_ATTEMPTS });
@@ -609,7 +621,10 @@ export const localApi = {
 
   async jobs(): Promise<Job[]> {
     startQueue();
+    const cached = cachedIds(); // до читання: кадр, доданий поки список читається, не вважається зниклим
     const list = (await allJobs()).sort((a, b) => b.created.localeCompare(a.created));
+    const ids = new Set(list.map((j) => j.id));
+    for (const id of cached) if (!ids.has(id)) forgetUrls(id);
     return Promise.all(list.map((j) => withLinks(j)));
   },
 
@@ -618,7 +633,10 @@ export const localApi = {
       const a = t.objectStore("jobs").get(id), b = t.objectStore("results").get(id);
       return () => [a.result as StoredJob | undefined, b.result as Result | undefined] as const;
     });
-    if (!j) throw new ApiError("Задачу не знайдено");
+    if (!j) {
+      forgetUrls(id);
+      throw new ApiError("Задачу не знайдено");
+    }
     return withLinks(j, result ?? null);
   },
 

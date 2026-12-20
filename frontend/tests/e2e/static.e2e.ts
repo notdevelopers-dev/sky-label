@@ -282,7 +282,7 @@ test("пам'ять і сховище: межа кадру, оцінки, меж
   assert.match(auto, /^Автоматично — \d+ Мп$/);
   await p.selectOption("#max-mp", "12");
   assert.match(await p.$eval("#help", (e) => e.textContent ?? ""), /Кадр 12 Мп потребує на піку обробки до ~600 МБ/);
-  assert.equal(await p.$("#help .setting-note .warn"), null);
+  assert.ok(!(await p.$("#help .setting-note .warn")), "без попередження в межах автоматичної межі");
   await p.selectOption("#max-mp", "200");
   assert.ok(await p.$("#help .setting-note .warn"), "попередження: більше за автоматичну межу");
   assert.equal(await p.evaluate(() => localStorage.getItem("astro-max-mp")), "200");
@@ -372,6 +372,17 @@ test("blob-адреси: оригінал, який не зберігаєтьс�
   const size = readFileSync(PHOTO).length;
   const live = await p.evaluate(() => [...(window as unknown as { __blobs: Map<string, number> }).__blobs.values()]);
   assert.ok(!live.includes(size), `живі blob-адреси (байтів): ${live}; оригінал — ${size}`);
+  // Друга вкладка показує той самий кадр; коли його видаляють у першій, вона звільняє свої адреси теж
+  const b = await page();
+  await b.waitForFunction(() => (document.querySelector(".rail-job.done img") as HTMLImageElement | null)?.naturalWidth);
+  const blobsIn = (q: Page) => q.evaluate(() => (window as unknown as { __blobs: Map<string, number> }).__blobs.size);
+  assert.ok((await blobsIn(b)) > 0);
+  p.on("dialog", (d) => void d.accept());
+  await p.click("[role=tab]:has-text('Дані')");
+  await p.click('button:has-text("Видалити задачу")');
+  await b.waitForFunction(() => !document.querySelector(".rail-job"), null, { timeout: 15_000 });
+  await b.waitForFunction(() => (window as unknown as { __blobs: Map<string, number> }).__blobs.size === 0, null, { timeout: 15_000 })
+    .catch(async () => assert.fail(`у другій вкладці лишилися адреси: ${await blobsIn(b)}`));
   assert.deepEqual(problems, []);
   await ctx.close();
 });
@@ -497,6 +508,13 @@ test("кадр, на якому сторінка двічі впала, не б�
   await b.reload();
   await b.waitForSelector("#health .pill");
   await b.waitForFunction(() => document.querySelector(".rail-job.done"), null, { timeout: 120_000 });
+  // Без «зберігати оригінали» провалений кадр втрачає оригінал — і в обліку сховища теж
+  await patchJob(b, job.id, { status: "running", attempts: 2, keep_original: false, sizes: { original: 12345, copies: 7, result: 9 } });
+  await b.reload();
+  await b.waitForFunction(() => document.querySelector(".rail-job.failed"), null, { timeout: 15_000 });
+  const [dropped] = await jobs(b);
+  assert.deepEqual(dropped.sizes, { original: 0, copies: 7, result: 9 });
+  assert.equal(await count(b, "files"), 0);
   await ctx.close();
 });
 
@@ -602,6 +620,10 @@ test("кадр можна скасувати посеред обробки; че
   await p.click(`.pending[data-id="${first.id}"] .pending-cancel`, { timeout: 10_000 }).catch(async (e) => {
     throw new Error(`${e}\n${JSON.stringify(await jobs(p))}\n${p.url()}\n${await p.locator("main").innerHTML().catch(() => "")}`.slice(0, 3000));
   });
+  // Рушій ще піднімався: видалення кадру — не збій рушія, у заголовку не має бути червоного «Кадр видалено»
+  // (поки черга не порожня, стан оновлюється кожні 1,5 с; друга база ще ~15 с «завантажується»)
+  await p.waitForTimeout(4000);
+  assert.equal(await p.$eval("#health", (e) => e.querySelector(".pill.bad")?.textContent ?? null), null);
   await waitStatuses(p, { "second.jpg": "done" }, 120_000);
   assert.ok(!(await jobs(p)).some((j) => j.filename === "first.jpg"));
   assert.deepEqual(problems, []);

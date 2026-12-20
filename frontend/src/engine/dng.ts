@@ -45,6 +45,10 @@ async function readSamples(tif: TiffFile, ifd: Ifd, jxl: JxlLoader): Promise<{ d
   const offsets = ifd.get(tiled ? 324 : 273)?.values ?? [];
   const counts = ifd.get(tiled ? 325 : 279)?.values ?? [];
   if (!tw || !th || !offsets.length || offsets.length !== counts.length) throw new UnsupportedImage("Пошкоджений DNG: немає даних кадру");
+  // Плитка може бути трохи більшою за малий кадр (кратна 16), але не на порядки: інакше підроблений файл
+  // з крихітним кадром змусив би розпаковувати гігабайти
+  if (tw > W + 1024 || th > H + 1024) throw new UnsupportedImage(`Пошкоджений DNG: плитка ${tw}×${th} більша за кадр ${W}×${H}`);
+  const tileSamples = tw * th * spp;
   const across = Math.ceil(W / tw);
 
   const out = new Uint16Array(W * H * spp);
@@ -63,12 +67,13 @@ async function readSamples(tif: TiffFile, ifd: Ifd, jxl: JxlLoader): Promise<{ d
           break;
         case 8:
         case 32946:
-          data = plain(await inflate(bytes), bps, tif.le);
+          data = plain(await inflate(bytes, tileSamples * (bps <= 8 ? 1 : 2)), bps, tif.le);
           if (predictor === 2) unpredict(data, tw * spp, spp, bps <= 8 ? 0xff : 0xffff);
           else if (predictor !== 1) throw new UnsupportedImage(`DNG: предиктор ${predictor} не підтримується`);
           break;
         case 7:
-          data = decodeLjpeg(bytes).data; // розміри JPEG можуть відрізнятися від плитки — відліки йдуть підряд
+          // Розміри JPEG можуть відрізнятися від плитки (відліки йдуть підряд), але не їхня кількість
+          data = decodeLjpeg(bytes, tileSamples).data;
           break;
         case 52546: {
           dec ??= await jxl();
@@ -101,9 +106,26 @@ function plain(bytes: Uint8Array, bps: number, le: boolean): Uint16Array {
   return out;
 }
 
-async function inflate(bytes: Uint8Array): Promise<Uint8Array> {
-  const stream = new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("deflate"));
-  return new Uint8Array(await new Response(stream).arrayBuffer());
+/** Розпакувати deflate, але не більше max байтів (стільки займає плитка): «бомба» з кількох кілобайтів
+ *  розпакувалася б у гігабайти. */
+async function inflate(bytes: Uint8Array, max: number): Promise<Uint8Array> {
+  const reader = new Blob([bytes as Uint8Array<ArrayBuffer>]).stream().pipeThrough(new DecompressionStream("deflate")).getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > max) {
+      await reader.cancel().catch(() => {});
+      throw new UnsupportedImage("Пошкоджений DNG: плитка розпаковується в більше даних, ніж уміщує");
+    }
+    parts.push(value);
+  }
+  const out = new Uint8Array(size);
+  let o = 0;
+  for (const p of parts) (out.set(p, o), (o += p.length));
+  return out;
 }
 
 /** Горизонтальний предиктор TIFF (2): кожен відлік зберігається як різниця з попереднім того ж каналу. */

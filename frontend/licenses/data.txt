@@ -29,9 +29,9 @@ Hipparcos 2: Credit: ESA — https://www.cosmos.esa.int/web/hipparcos (для н
 означало схвалення ESA. ESA не дає гарантій щодо точності чи придатності даних.
 Отримано через пакет gaia-catalog (MIT) — https://pypi.org/project/gaia-catalog/
 Змінено: tetra3rs будує з каталогу базу шаблонів зоряних груп tetra3.db (лише яскраві зорі).
-Примітка: у тексті ліцензії tetra3 (статична версія, далі в цьому файлі) дані Gaia DR3 названо
-CC BY-SA 3.0 IGO, а Hipparcos — «вільно доступним для наукового використання»; чинні умови
-ESA — CC BY-NC 3.0 IGO, як вище.
+Примітка: у тексті ліцензії бібліотеки tetra3 (він є в licenses.txt статичної версії, де tetra3
+працює в браузері) дані Gaia DR3 названо CC BY-SA 3.0 IGO, а Hipparcos — «вільно доступним для
+наукового використання»; чинні умови ESA — CC BY-NC 3.0 IGO, як вище.
 
 Подяка, якої просить ESA (оригінал):
 This work has made use of data from the European Space Agency (ESA) mission Gaia

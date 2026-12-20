@@ -77,3 +77,32 @@ def test_security_headers_on_pages_and_errors():
         for k, v in SECURITY_HEADERS.items():
             assert h[k] == v
     assert "script-src 'self'" in h1["Content-Security-Policy"]
+
+
+def test_form_fields_are_read_with_a_limit():
+    """Текстове поле форми читається не довше FIELD_MAX_BYTES: інакше сервер приймав би будь-який обсяг."""
+    from aiohttp import FormData
+
+    from sky_label.server import FIELD_MAX_BYTES, BadRequest, _read_field
+
+    async def handler(request):
+        out = {}
+        try:
+            async for part in await request.multipart():
+                out[part.name] = await _read_field(part)
+        except BadRequest as e:
+            return web.json_response({"error": str(e)}, status=400)
+        return web.json_response(out)
+
+    async def run(value):
+        app = web.Application()
+        app.router.add_post("/x", handler)
+        async with TestClient(TestServer(app)) as client:
+            fd = FormData(default_to_multipart=True)
+            fd.add_field("lat", value)
+            r = await client.post("/x", data=fd)
+            return r.status, await r.json()
+
+    assert asyncio.run(run("50,45")) == (200, {"lat": "50,45"})
+    assert asyncio.run(run("x" * 500)) == (200, {"lat": "x" * 200})       # як раніше: обрізається до 200
+    assert asyncio.run(run("x" * (FIELD_MAX_BYTES + 1))) == (400, {"error": "Поле «lat» задовге"})

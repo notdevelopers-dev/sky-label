@@ -262,6 +262,20 @@ async def health(request: web.Request) -> web.Response:
     })
 
 
+FIELD_MAX_BYTES = 1024
+
+
+async def _read_field(part) -> str:
+    """Текстове поле форми: читається не більше FIELD_MAX_BYTES (part.text() прочитав би все,
+    а client_max_size на потоковий multipart не діє), значення обрізається до 200 символів."""
+    data = bytearray()
+    while chunk := await part.read_chunk(256):
+        data += chunk
+        if len(data) > FIELD_MAX_BYTES:
+            raise BadRequest(f"Поле «{part.name}» задовге")
+    return data.decode(part.get_charset(default="utf-8"), errors="replace")[:200]
+
+
 async def create_job(request: web.Request) -> web.Response:
     cfg, jobs = request.app[CFG], request.app[JOBS]
     if not request.content_type.startswith("multipart/"):
@@ -292,7 +306,7 @@ async def create_job(request: web.Request) -> web.Response:
                 if size == 0:
                     raise BadRequest("Порожній файл")
             elif part.name:
-                fields[part.name] = (await part.text())[:200]
+                fields[part.name] = await _read_field(part)
         if job_id is None:
             raise BadRequest("Немає поля file")
         params = _parse_params(fields)
@@ -394,6 +408,8 @@ async def set_observation(request: web.Request) -> web.Response:
     result = await asyncio.get_running_loop().run_in_executor(None, functools.partial(
         pipeline.reobserve, result, cfg, when, params.get("lat"), params.get("lon"), params.get("elevation_m")))
     job = await _off_loop(jobs.save_result, job_id, result, params)
+    if job is None:
+        return _error(404, "Задачу не знайдено")
     return _json(_job_json(job, result))
 
 

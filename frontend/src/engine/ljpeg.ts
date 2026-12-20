@@ -34,7 +34,9 @@ function buildHuffman(counts: Uint8Array, symbols: Uint8Array): Huffman {
   return { lut };
 }
 
-export function decodeLjpeg(bytes: Uint8Array): LjpegImage {
+/** maxSamples — скільки відліків може бути в цьому JPEG (у DNG — плитка): заголовок, що обіцяє більше,
+ *  відхиляється до виділення пам'яті (підроблений файл міг би попросити 65535² × 4 відліків). */
+export function decodeLjpeg(bytes: Uint8Array, maxSamples = Infinity): LjpegImage {
   const n = bytes.length;
   if (n < 4 || bytes[0] !== 0xff || bytes[1] !== 0xd8) throw new UnsupportedImage("Пошкоджений lossless JPEG: немає SOI");
   const tables: (Huffman | undefined)[] = [];
@@ -90,7 +92,7 @@ export function decodeLjpeg(bytes: Uint8Array): LjpegImage {
       }
       const predictor = bytes[seg + 1 + 2 * ns];
       const pt = bytes[seg + 3 + 2 * ns] & 0x0f;
-      return scan(bytes, end, width, height, compIds.length, precision, predictor, pt, restart, huff);
+      return scan(bytes, end, width, height, compIds.length, precision, predictor, pt, restart, huff, maxSamples);
     } else if (m === 0xd9) {
       throw new UnsupportedImage("Пошкоджений lossless JPEG: немає скану");
     }
@@ -99,10 +101,12 @@ export function decodeLjpeg(bytes: Uint8Array): LjpegImage {
 }
 
 function scan(bytes: Uint8Array, start: number, width: number, height: number, nc: number, precision: number,
-  predictor: number, pt: number, restart: number, huff: Huffman[]): LjpegImage {
+  predictor: number, pt: number, restart: number, huff: Huffman[], maxSamples: number): LjpegImage {
   if (predictor < 1 || predictor > 7) throw new UnsupportedImage(`Lossless JPEG: невідомий предиктор ${predictor}`);
   if (restart && restart % width) throw new UnsupportedImage("Lossless JPEG: інтервал перезапуску не кратний рядку — не підтримується");
   const rowsPerRestart = restart ? restart / width : 0;
+  if (width * height * nc > maxSamples)
+    throw new UnsupportedImage(`Пошкоджений lossless JPEG: ${width}×${height}×${nc} відліків — більше, ніж уміщує плитка`);
   const data = new Uint16Array(width * height * nc);
   const stride = width * nc;
   const initial = 1 << (precision - pt - 1);

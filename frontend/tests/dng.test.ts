@@ -92,3 +92,32 @@ test("зламана плитка JPEG XL — помилка, а не пастк
   const im = await loadLinearDng(file("dng/jxl_tiles.dng"), async () => d);
   assert.equal(im.width, expected.jxl_tiles.width);
 });
+
+/** Копія файлу з іншим значенням тегу TIFF (SHORT чи LONG, одне значення; файл little-endian). */
+function withTag(buf: ArrayBuffer, tag: number, value: number): ArrayBuffer {
+  const out = buf.slice(0), b = new Uint8Array(out), dv = new DataView(out);
+  let hits = 0;
+  for (let i = 0; i + 12 <= b.length; i += 2) {
+    if (dv.getUint16(i, true) !== tag || dv.getUint32(i + 4, true) !== 1) continue;
+    const type = dv.getUint16(i + 2, true);
+    if (type === 3) dv.setUint16(i + 8, value, true);
+    else if (type === 4) dv.setUint32(i + 8, value, true);
+    else continue;
+    hits++;
+  }
+  assert.ok(hits > 0, `тег ${tag} не знайдено`);
+  return out;
+}
+
+test("підроблений DNG не змушує виділяти гігабайти: межі плитки, deflate і lossless JPEG", async () => {
+  const deflate = file("dng/deflate_tiles.dng");
+  // Плитка, що «вміщує» менше, ніж розпаковується з неї: розпакування зупиняється на межі плитки
+  await assert.rejects(loadImage(withTag(withTag(deflate, 322, 8), 323, 8), "x.dng", "", false, jxl),
+    /розпаковується в більше даних/);
+  // Плитка на порядки більша за кадр
+  await assert.rejects(loadImage(withTag(deflate, 322, 65535), "x.dng", "", false, jxl), /плитка 65535×\d+ більша за кадр/);
+  // JPEG, що обіцяє більше відліків, ніж уміщує плитка, відхиляється до виділення пам'яті
+  const ljp = new Uint8Array(file("dng/restart.ljp"));
+  assert.throws(() => decodeLjpeg(ljp, 10), /більше, ніж уміщує плитка/);
+  assert.doesNotThrow(() => decodeLjpeg(ljp, expected["restart.ljp"].width * expected["restart.ljp"].height * 4));
+});

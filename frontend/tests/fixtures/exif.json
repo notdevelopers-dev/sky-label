@@ -129,6 +129,58 @@
   "gps_lon": 24.029999999999998,
   "gps_elevation_m": null
  },
+ "exif_bad_date.jpg": {
+  "time_utc": null,
+  "local_time_without_offset": null,
+  "exposure_s": null,
+  "focal_length_mm": null,
+  "focal_length_35mm": null,
+  "iso": null,
+  "make": null,
+  "model": null,
+  "gps_lat": null,
+  "gps_lon": null,
+  "gps_elevation_m": null
+ },
+ "exif_hour24.jpg": {
+  "time_utc": null,
+  "local_time_without_offset": null,
+  "exposure_s": null,
+  "focal_length_mm": null,
+  "focal_length_35mm": null,
+  "iso": null,
+  "make": null,
+  "model": null,
+  "gps_lat": null,
+  "gps_lon": null,
+  "gps_elevation_m": null
+ },
+ "exif_leap_second.jpg": {
+  "time_utc": null,
+  "local_time_without_offset": null,
+  "exposure_s": null,
+  "focal_length_mm": null,
+  "focal_length_35mm": null,
+  "iso": null,
+  "make": null,
+  "model": null,
+  "gps_lat": null,
+  "gps_lon": null,
+  "gps_elevation_m": null
+ },
+ "exif_bad_offset.jpg": {
+  "time_utc": null,
+  "local_time_without_offset": null,
+  "exposure_s": null,
+  "focal_length_mm": null,
+  "focal_length_35mm": null,
+  "iso": null,
+  "make": null,
+  "model": null,
+  "gps_lat": null,
+  "gps_lon": null,
+  "gps_elevation_m": null
+ },
  "exif_none.jpg": {
   "time_utc": null,
   "local_time_without_offset": null,
