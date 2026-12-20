@@ -202,6 +202,11 @@ test("«Зберігати оригінали»: вибір запам'ятов�
 test("лінійний DNG (як Samsung Expert RAW): JPEG XL у браузері, показ — копією, оригінал можна завантажити", async () => {
   const { ctx, problems, page } = await context(keepOriginals);
   const p = await page();
+  // Вибір файлу (на телефоні — галерея) має показувати DNG; setInputFiles нижче accept не перевіряє
+  for (const id of ["#file", "#rail-file"]) {
+    const accept = (await p.$eval(id, (i) => (i as HTMLInputElement).accept)).split(",");
+    assert.ok(accept.includes(".dng") && !accept.includes(".cr2"), `${id} accept: ${accept}`);
+  }
   const wasm: string[] = [];
   p.on("request", (r) => { if (r.url().endsWith(".wasm")) wasm.push(r.url().split("/").pop()!); });
   await p.setInputFiles("#rail-file", { name: "sky.dng", mimeType: "image/x-adobe-dng", buffer: readFileSync(DNG) });
