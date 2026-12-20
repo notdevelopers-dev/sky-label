@@ -166,17 +166,22 @@ export function feasible(nStars: number): Model[] {
   return out.length ? out : [MODELS[0]];
 }
 
-function crossValidate(x: number[], y: number[], ra: number[], dec: number[], width: number, height: number,
-  ra0: number, dec0: number, model: Model): number {
-  // Перестановка з фіксованим зерном: той самий набір пар → той самий поділ на частини
-  const order = x.map((_, i) => i);
-  const rand = rng(0);
-  for (let i = order.length - 1; i > 0; i--) {
+/** Поділ на частини для перехресної перевірки, як `cv_folds` у distortion.py: обидві версії ділять зорі однаково. */
+export function cvFolds(n: number, seed = 0): number[] {
+  const order = Array.from({ length: n }, (_, i) => i);
+  const rand = rng(seed);
+  for (let i = n - 1; i > 0; i--) {
     const j = Math.floor(rand() * (i + 1));
     [order[i], order[j]] = [order[j], order[i]];
   }
-  const fold = new Array<number>(x.length);
+  const fold = new Array<number>(n);
   order.forEach((idx, k) => (fold[idx] = k % CV_FOLDS));
+  return fold;
+}
+
+function crossValidate(x: number[], y: number[], ra: number[], dec: number[], width: number, height: number,
+  ra0: number, dec0: number, model: Model): number {
+  const fold = cvFolds(x.length);
   let sum = 0, n = 0;
   for (let k = 0; k < CV_FOLDS; k++) {
     const tr = x.map((_, i) => i).filter((i) => fold[i] !== k);

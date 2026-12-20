@@ -99,6 +99,14 @@ test("фото обробляється в браузері: результат,
   assert.ok(result.solution.matched_stars >= 300, `зіставлено ${result.solution.matched_stars} зір`);
   assert.equal(result.observation.location.source, "exif");
   assert.ok(result.horizontal, "є горизонт: час і місце з EXIF");
+  const [png] = await Promise.all([p.waitForEvent("download"), p.click('button:has-text("Кадр із підписами (PNG)")')]);
+  assert.equal(readFileSync((await png.path())!).subarray(1, 4).toString(), "PNG");
+  // Форма часу й місця: є всі реальні неповногодинні пояси
+  await (await p.$$("[role=tab]"))[0].click();
+  await p.click('button:has-text("Змінити час і місце")');
+  const tzs = await p.$$eval(".place-form select option", (o) => o.map((x) => x.textContent));
+  for (const z of ["UTC+05:45", "UTC+08:45", "UTC+12:45", "UTC+13:45", "UTC−02:30"]) assert.ok(tzs.includes(z), z);
+  await p.click('.place-form button:has-text("Скасувати")');
   // Після перезавантаження кадр лишається (IndexedDB), і повторна обробка не запускається
   await p.reload();
   await p.waitForSelector(".result", { timeout: 60_000 });

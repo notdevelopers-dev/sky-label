@@ -1,7 +1,7 @@
 // Двійник tests/test_distortion.py сервера: ті самі випадки, ті самі пороги.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { choose, describeModel, feasible, fit, MODELS, modelKey, residualsPx } from "../src/engine/distortion";
+import { choose, cvFolds, describeModel, feasible, fit, MODELS, modelKey, residualsPx } from "../src/engine/distortion";
 import { arcsec, H, makeWcs, sample, W } from "./helpers";
 
 const WAVY = { 2: 3e-10, 4: -1e-16 };
@@ -48,4 +48,9 @@ test("мало зір — менше моделей", () => {
 test("опис моделі", () => {
   assert.equal(describeModel([1, []]), "без дисторсії (TAN)");
   assert.equal(describeModel([3, [4, 6]]), "поліном 3-го степеня + радіальні r⁴, r⁶");
+});
+
+test("поділ на частини для перехресної перевірки збігається з Python (cv_folds)", () => {
+  assert.deepEqual(cvFolds(7), [0, 1, 1, 0, 2, 3, 4]);
+  assert.deepEqual(cvFolds(23), [1, 1, 4, 2, 0, 2, 2, 1, 3, 2, 1, 1, 0, 2, 3, 0, 0, 0, 3, 4, 4, 3, 4]);
 });

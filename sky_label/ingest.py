@@ -122,15 +122,20 @@ def read_meta(path: Path) -> ImageMeta:
     if not tags:
         return m
 
-    dto = tags.get("EXIF DateTimeOriginal") or tags.get("Image DateTime")
+    # Час зйомки: DateTimeOriginal, інакше DateTimeDigitized. «Image DateTime» — час останньої зміни
+    # файлу (редактор його переписує), тож для неба він не годиться.
+    for kind in ("Original", "Digitized"):
+        dto = tags.get(f"EXIF DateTime{kind}")
+        if dto:
+            break
     if dto:
         try:
             local = datetime.strptime(str(dto.values).strip(), "%Y:%m:%d %H:%M:%S")
-            sub = tags.get("EXIF SubSecTimeOriginal")
+            sub = tags.get(f"EXIF SubSecTime{kind}")
             if sub and str(sub.values).strip().isdigit():
                 frac = str(sub.values).strip()
                 local += timedelta(seconds=int(frac) / 10 ** len(frac))
-            off = tags.get("EXIF OffsetTimeOriginal") or tags.get("EXIF OffsetTime")
+            off = tags.get(f"EXIF OffsetTime{kind}") or tags.get("EXIF OffsetTime")
             tz = _parse_offset(str(off.values)) if off else None
             if tz is not None:
                 m.time_utc = local.replace(tzinfo=tz).astimezone(timezone.utc)

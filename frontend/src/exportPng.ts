@@ -20,15 +20,30 @@ function circle(ctx: Ctx, x: number, y: number, r: number) {
   ctx.stroke();
 }
 
+/** Найбільше полотно, яке надійно створюють браузери (Safari і мобільні — ~16,7 Мп, сторона до 16384). */
+const MAX_CANVAS_PX = 16_777_216;
+const MAX_CANVAS_SIDE = 16_384;
+
+/** Масштаб, з яким кадр W×H влазить у полотно браузера (1 — без зменшення). */
+export function exportScale(W: number, H: number): number {
+  return Math.min(1, Math.sqrt(MAX_CANVAS_PX / (W * H)), MAX_CANVAS_SIDE / Math.max(W, H));
+}
+
+const FAILED = "Не вдалося зібрати PNG: браузерові забракло пам'яті для полотна такого розміру.";
+
 export async function exportAnnotatedPng(img: HTMLImageElement, r: Result,
   opts: { layers: Record<Layer, boolean>; magLimit: number }): Promise<Blob> {
   const { layers, magLimit } = opts;
   const { width: W, height: H } = r.image;
   await img.decode().catch(() => {});
+  // Завеликий кадр зменшуємо: далі все малюється в координатах кадру, масштаб робить перетворення
+  const k = exportScale(W, H);
   const c = document.createElement("canvas");
-  c.width = W;
-  c.height = H;
-  const ctx = c.getContext("2d")!;
+  c.width = Math.max(1, Math.floor(W * k));
+  c.height = Math.max(1, Math.floor(H * k));
+  const ctx = c.getContext("2d");
+  if (!ctx) throw new Error(FAILED);
+  ctx.setTransform(k, 0, 0, k, 0, 0);
   ctx.drawImage(img, 0, 0, W, H);
   const u = Math.max(1, Math.max(W, H) / 1600); // одиниця товщини/шрифту
   ctx.lineJoin = "round";
@@ -95,5 +110,5 @@ export async function exportAnnotatedPng(img: HTMLImageElement, r: Result,
   const foot = ["SkyLabel", obs.time_utc ? new Date(obs.time_utc).toISOString().replace(".000Z", " UTC").replace("T", " ") : null,
     `${num(obs.location.lat, 4)}°, ${num(obs.location.lon, 4)}°`].filter(Boolean).join("  ·  ");
   label(foot, 12 * u, H - 12 * u, "rgba(226,232,240,.9)", true);
-  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error("toBlob"))), "image/png"));
+  return new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error(FAILED))), "image/png"));
 }

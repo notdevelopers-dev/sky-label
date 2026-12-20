@@ -6,16 +6,40 @@ import { h, icon, num } from "./util";
 
 // ---------------------------------------------------------------- часові пояси
 
+/** Неповногодинні зсуви, що трапляються в реальних поясах (у хвилинах): Ньюфаундленд, Індія, Непал, Австралія, Чатем… */
+const PARTIAL_OFFSETS = [-570, -210, -150, 210, 270, 330, 345, 390, 525, 570, 630, 765, 825];
+
+/** Зсув UTC (хвилини) цього браузера в заданий місцевий момент — з урахуванням літнього часу на ту дату. */
+export function offsetAt(local: string | null): number {
+  const d = local ? new Date(local) : new Date();
+  return -(Number.isFinite(d.getTime()) ? d : new Date()).getTimezoneOffset();
+}
+
 /** Заповнити select зсувами UTC (у хвилинах), вибравши заданий. */
-export function fillTzSelect(sel: HTMLSelectElement, selectedMin = -new Date().getTimezoneOffset()) {
+export function fillTzSelect(sel: HTMLSelectElement, selectedMin = offsetAt(null)) {
   sel.replaceChildren();
-  for (let m = -12 * 60; m <= 14 * 60; m += 30) {
-    if (m % 60 && ![-570, -210, 210, 270, 330, 390, 570, 630].includes(m)) continue;
+  const all = new Set<number>(PARTIAL_OFFSETS);
+  for (let m = -12 * 60; m <= 14 * 60; m += 60) all.add(m);
+  all.add(selectedMin);
+  for (const m of [...all].sort((a, b) => a - b)) {
     const sign = m < 0 ? "−" : "+";
     const hh = String(Math.floor(Math.abs(m) / 60)).padStart(2, "0");
     const mm = String(Math.abs(m) % 60).padStart(2, "0");
     sel.append(h("option", { value: String(m), selected: m === selectedMin }, `UTC${sign}${hh}:${mm}`));
   }
+}
+
+/** Поки пояс не вибирали вручну, він іде за введеною датою: взимку й улітку зсув різний. */
+export function tzFollowsDate(time: HTMLInputElement, tz: HTMLSelectElement) {
+  let touched = false;
+  tz.addEventListener("change", (e) => { if (e.isTrusted) touched = true; });
+  time.addEventListener("change", () => {
+    if (touched || !time.value) return;
+    const m = String(offsetAt(time.value));
+    if (![...tz.options].some((o) => o.value === m)) fillTzSelect(tz, Number(m));
+    tz.value = m;
+  });
+  return () => { touched = false; };
 }
 
 /** datetime-local + зсув у хвилинах → ISO 8601 з поясом. */
@@ -101,7 +125,8 @@ export interface PlaceFormOptions {
 
 export function placeForm(o: PlaceFormOptions): HTMLElement {
   const tz = h("select", { "aria-label": "Часовий пояс" });
-  fillTzSelect(tz);
+  // Пояс за замовчуванням — той, що діяв у цьому браузері в момент зйомки, а не сьогодні
+  fillTzSelect(tz, o.timeUtc ? -new Date(o.timeUtc).getTimezoneOffset() : offsetAt(null));
   const time = h("input", { type: "datetime-local", step: "1" });
   const initialTimeFor = (off: number) => (o.timeUtc ? localInput(o.timeUtc, off) : "");
   let prevTz = Number(tz.value);
@@ -111,10 +136,12 @@ export function placeForm(o: PlaceFormOptions): HTMLElement {
     if (time.value === initialTimeFor(prevTz)) time.value = initialTimeFor(Number(tz.value));
     prevTz = Number(tz.value);
   });
+  tzFollowsDate(time, tz);
 
   const lat = h("input", { type: "text", inputmode: "decimal", value: String(o.place.lat), "aria-label": "Широта" });
   const lon = h("input", { type: "text", inputmode: "decimal", value: String(o.place.lon), "aria-label": "Довгота" });
-  const elev = h("input", { type: "number", step: "any", value: o.place.elevation_m != null ? String(Math.round(o.place.elevation_m)) : "", placeholder: "300", "aria-label": "Висота над рівнем моря" });
+  const elevShown = o.place.elevation_m != null ? String(Math.round(o.place.elevation_m)) : "";
+  const elev = h("input", { type: "number", step: "any", value: elevShown, placeholder: "300", "aria-label": "Висота над рівнем моря" });
   acceptPastedPair(lat, lon);
   const remember = h("input", { type: "checkbox", checked: o.placeUnknown });
   const err = h("p.form-error", { role: "alert" });
@@ -159,8 +186,11 @@ export function placeForm(o: PlaceFormOptions): HTMLElement {
     }
     const body: ObservationUpdate = {};
     if (time.value && time.value !== initialTimeFor(Number(tz.value))) body.time = isoWithOffset(time.value, Number(tz.value));
-    const place: Place = { lat: pair[0], lon: pair[1], elevation_m: elev.value.trim() ? Number(elev.value) : null };
-    const placeChanged = place.lat !== o.place.lat || place.lon !== o.place.lon || (place.elevation_m ?? null) !== (o.place.elevation_m ?? null);
+    // Висоту показано округленою: незмінене поле означає ту саму висоту, а не «змінили на ціле»
+    const elevEdited = elev.value.trim() !== elevShown;
+    const elevation = elevEdited ? (elev.value.trim() ? Number(elev.value) : null) : (o.place.elevation_m ?? null);
+    const place: Place = { lat: pair[0], lon: pair[1], elevation_m: elevation };
+    const placeChanged = place.lat !== o.place.lat || place.lon !== o.place.lon || elevEdited;
     if (placeChanged || o.placeUnknown) {
       body.lat = place.lat;
       body.lon = place.lon;

@@ -4,7 +4,7 @@
 import { api, STATIC, type Health, type Job } from "./api";
 import { MAX_FILE_MB, maxMegapixels } from "./engine/limits";
 import { toast, uploadFormVisible } from "./layout";
-import { acceptPastedPair, fillTzSelect, fmtPlace, geolocate, getHome, isoWithOffset, setHome } from "./place";
+import { acceptPastedPair, fillTzSelect, fmtPlace, geolocate, getHome, isoWithOffset, setHome, tzFollowsDate } from "./place";
 import { $, h, num } from "./util";
 
 const SUPPORTED = STATIC
@@ -13,6 +13,7 @@ const SUPPORTED = STATIC
 
 let onUploaded: (job: Job) => void = () => {};
 let health: () => Health | null = () => null;
+let resetTz: () => void = () => {};
 
 const form = () => $<HTMLFormElement>("#upload");
 const field = <T extends HTMLInputElement | HTMLSelectElement = HTMLInputElement>(name: string) =>
@@ -117,6 +118,7 @@ async function submitForm(e: SubmitEvent) {
     if (rememberNew) setHome(rememberNew);
     form().reset();
     fillTzSelect(field<HTMLSelectElement>("tz"));
+    resetTz();
     renderLocHint();
     setFile(null);
   } catch (err) {
@@ -190,6 +192,7 @@ export function initUpload(opts: { onUploaded: (job: Job) => void; health: () =>
   acceptPastedPair(field("lat"), field("lon"));
   bindDrop();
   fillTzSelect(field<HTMLSelectElement>("tz"));
+  resetTz = tzFollowsDate(field<HTMLInputElement>("time_local"), field<HTMLSelectElement>("tz"));
   renderLocHint();
   if (STATIC) staticNotes();
 }

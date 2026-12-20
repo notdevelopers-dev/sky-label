@@ -192,10 +192,41 @@ def feasible(n_stars: int) -> list[Model]:
     return [m for m in MODELS if usable >= MIN_STARS_PER_PARAM * n_params(m)] or [MODELS[0]]
 
 
+def _mulberry32(seed: int):
+    """Генератор mulberry32 — той самий, що `rng` у frontend/src/engine/linalg.ts."""
+    s = seed & 0xFFFFFFFF
+
+    def imul(a: int, b: int) -> int:
+        return (a * b) & 0xFFFFFFFF
+
+    def nxt() -> float:
+        nonlocal s
+        s = (s + 0x6D2B79F5) & 0xFFFFFFFF
+        t = imul(s ^ (s >> 15), s | 1)
+        t = (t ^ ((t + imul(t ^ (t >> 7), t | 61)) & 0xFFFFFFFF)) & 0xFFFFFFFF
+        return ((t ^ (t >> 14)) & 0xFFFFFFFF) / 4294967296
+    return nxt
+
+
+def cv_folds(n: int, seed: int = 0) -> np.ndarray:
+    """Поділ на частини для перехресної перевірки: перестановка Фішера — Єйтса з mulberry32.
+
+    Збігається з `crossValidate` у distortion.ts біт у біт, тож обидві версії обирають ту саму модель.
+    """
+    order = list(range(n))
+    rand = _mulberry32(seed)
+    for i in range(n - 1, 0, -1):
+        j = int(rand() * (i + 1))
+        order[i], order[j] = order[j], order[i]
+    folds = np.empty(n, dtype=int)
+    folds[order] = np.arange(n) % CV_FOLDS
+    return folds
+
+
 def cross_validate(x, y, ra, dec, width: int, height: int, ra0: float, dec0: float,
                    model: Model, seed: int = 0) -> float:
     """rms похибки (пікселі) на зорях, що не брали участі в підгонці."""
-    folds = np.random.default_rng(seed).permutation(len(x)) % CV_FOLDS
+    folds = cv_folds(len(x), seed)
     errs = []
     for k in range(CV_FOLDS):
         test = folds == k

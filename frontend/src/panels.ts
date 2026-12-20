@@ -1,6 +1,7 @@
 // Бічна панель результату: огляд, список об'єктів, точність, дані.
 
 import type { Job, ObservationUpdate, Result } from "./api";
+import { toast } from "./layout";
 import { placeForm, type Place } from "./place";
 import { skyDome } from "./skydome";
 import { bodyGlyph, bodyName, constellationName, starSubtitle, targetName, type Target } from "./marks";
@@ -289,6 +290,8 @@ export class ResultPanel {
       exportBtn.setAttribute("disabled", "");
       try {
         download(`${base}-annotated.png`, await this.viewer.exportPng());
+      } catch (e) {
+        toast((e as Error).message, "error");
       } finally {
         exportBtn.removeAttribute("disabled");
       }

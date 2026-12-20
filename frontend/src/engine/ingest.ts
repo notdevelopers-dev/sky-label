@@ -65,13 +65,17 @@ export async function readMeta(buf: ArrayBuffer): Promise<ImageMeta> {
   }
   if (!t) return m;
 
-  const dto = str(t.DateTimeOriginal) ?? str(t.DateTime);
+  // Час зйомки: DateTimeOriginal, інакше DateTimeDigitized (у exifr — CreateDate). DateTime — час
+  // останньої зміни файлу (редактор його переписує), тож для неба він не годиться. Як ingest.read_meta.
+  const orig = str(t.DateTimeOriginal) != null;
+  const dto = orig ? str(t.DateTimeOriginal) : str(t.CreateDate);
   const mt = dto?.match(/^(\d{4}):(\d\d):(\d\d) (\d\d):(\d\d):(\d\d)$/);
   if (mt) {
     let local = `${mt[1]}-${mt[2]}-${mt[3]}T${mt[4]}:${mt[5]}:${mt[6]}`;
-    const sub = str(t.SubSecTimeOriginal) ?? (typeof t.SubSecTimeOriginal === "number" ? String(t.SubSecTimeOriginal) : null);
+    const subTag = orig ? t.SubSecTimeOriginal : t.SubSecTimeDigitized;
+    const sub = str(subTag) ?? (typeof subTag === "number" ? String(subTag) : null);
     if (sub && /^\d+$/.test(sub)) local += "." + sub.padEnd(6, "0").slice(0, 6);
-    const off = str(t.OffsetTimeOriginal) ?? str(t.OffsetTime);
+    const off = str(orig ? t.OffsetTimeOriginal : t.OffsetTimeDigitized) ?? str(t.OffsetTime);
     if (off && /^[+-]\d\d:\d\d$/.test(off)) {
       const d = new Date(local.slice(0, 23) + off);
       if (!Number.isNaN(d.getTime())) m.time_utc = isoUtc(d);

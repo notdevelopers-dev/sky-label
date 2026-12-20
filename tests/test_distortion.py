@@ -54,3 +54,9 @@ def test_few_stars_limit_the_models(rng):
 def test_describe_model():
     assert distortion.describe_model((1, ())) == "без дисторсії (TAN)"
     assert distortion.describe_model((3, (4, 6))) == "поліном 3-го степеня + радіальні r⁴, r⁶"
+
+
+def test_cv_folds_match_typescript():
+    # Ті самі значення перевіряє frontend/tests/distortion.test.ts
+    assert distortion.cv_folds(7).tolist() == [0, 1, 1, 0, 2, 3, 4]
+    assert distortion.cv_folds(23).tolist() == [1, 1, 4, 2, 0, 2, 2, 1, 3, 2, 1, 1, 0, 2, 3, 0, 0, 0, 3, 4, 4, 3, 4]
