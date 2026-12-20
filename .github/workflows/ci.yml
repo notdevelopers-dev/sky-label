@@ -96,15 +96,12 @@ jobs:
           npx playwright install --with-deps chromium
           npm run build:static
           npm run test:e2e
-      # Саме ця збірка (з даними й _headers, уже перевірена e2e) іде на Cloudflare
+      # Саме ця збірка (з даними, уже перевірена e2e) іде на GitHub Pages
       - name: Збірка для розгортання
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
-          name: dist-static
           path: frontend/dist-static
-          if-no-files-found: error
-          retention-days: 7
 
   wasm:
     name: tetra3.wasm відтворюється з коду
@@ -124,34 +121,28 @@ jobs:
         run: git diff --exit-code --stat frontend/src/engine/tetra3.wasm
 
   deploy:
-    name: Розгортання на Cloudflare Workers
+    name: Розгортання на GitHub Pages
     needs: [python, frontend, accuracy, wasm]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    # Секрети CLOUDFLARE_API_TOKEN і CLOUDFLARE_ACCOUNT_ID — у середовищі production (Settings → Environments)
-    environment: production
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: dist-static
-          path: frontend/dist-static
-      - name: Чи налаштовано Cloudflare
-        id: cf
+      - name: Чи ввімкнено GitHub Pages
+        id: pages
         env:
-          TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          ACCOUNT: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -n "$TOKEN" ] && [ -n "$ACCOUNT" ]; then
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type 2>/dev/null)" = workflow ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::Розгортання пропущено: у середовищі production немає секретів CLOUDFLARE_API_TOKEN і CLOUDFLARE_ACCOUNT_ID"
+            echo "::warning::Розгортання пропущено: увімкніть GitHub Pages із джерелом «GitHub Actions» (Settings → Pages)"
           fi
-      - name: wrangler deploy
-        if: steps.cf.outputs.ready == 'true'
-        uses: cloudflare/wrangler-action@953926a2e2182532811c01a25e53647d93bf07c0 # v4.1.3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          wranglerVersion: "4.176.0"
-          command: deploy
+      - name: Розгорнути
+        id: deployment
+        if: steps.pages.outputs.ready == 'true'
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
